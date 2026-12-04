@@ -29,7 +29,7 @@ def render(schema):
 
 def generate():
     schemas = json.loads((ROOT / 'openapi.json').read_text())['components']['schemas']
-    return ('// Generated from openapi.json by contracts/generate_types.py. Do not edit manually.\n\n'
+    return ('// Generated from openapi.json by docs/api/generate_types.py. Do not edit manually.\n\n'
             + '\n\n'.join(f'export type {name} = {render(schema)};'
                             for name, schema in schemas.items()) + '\n')
 

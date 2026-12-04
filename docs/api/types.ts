@@ -1,4 +1,4 @@
-// Generated from openapi.json by contracts/generate_types.py. Do not edit manually.
+// Generated from openapi.json by docs/api/generate_types.py. Do not edit manually.
 
 export type Point = [number, number];
 
