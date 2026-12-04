@@ -1,0 +1,41 @@
+# Python and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Secrets and local agent/IDE settings
+.env
+.env.*
+!.env.example
+.aws/
+.codex/
+.agents/
+.idea/
+.vscode/
+.DS_Store
+
+# Local datasets, model weights and generated outputs
+/docs/dataset/
+/dataset/
+/models/
+/weights/
+/outputs/
+/output/
+/tmp/
+*.onnx
+*.pt
+*.pth
+*.pdparams
+*.pdiparams
+
+# Generated research previews and handoff archives
+/docs/research/geometry_probe/
+/docs/research/dataset_contact_*.jpg
+/docs/research/lithology_handoff.zip
