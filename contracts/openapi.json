@@ -1,0 +1,1908 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Rosatom Nedra API",
+    "version": "1.0.0",
+    "description": "Target contract, not an implemented backend. See docs/api/README.md."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects": {
+      "post": {
+        "operationId": "importProject",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}": {
+      "get": {
+        "operationId": "getProject",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/profiles": {
+      "post": {
+        "operationId": "createProfile",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/profiles/{profile_id}": {
+      "put": {
+        "operationId": "replaceProfile",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/images/{image_id}/preview": {
+      "get": {
+        "operationId": "getPreview",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/jobs": {
+      "post": {
+        "operationId": "processProject",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/{job_id}": {
+      "get": {
+        "operationId": "getJob",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/results/{result_id}": {
+      "get": {
+        "operationId": "getResult",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "effective",
+                "automatic"
+              ],
+              "default": "effective"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/results/{result_id}/corrections": {
+      "patch": {
+        "operationId": "correctResult",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/results/{result_id}/recompute": {
+      "post": {
+        "operationId": "recomputeResult",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project_id}/results/{result_id}/export.xlsx": {
+      "get": {
+        "operationId": "exportResult",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "allow_unreviewed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment; filename=\"result.xlsx\""
+              },
+              "X-Result-Revision": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api/README.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Point": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "BBox": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+      },
+      "Evidence": {
+        "type": "object",
+        "properties": {
+          "image_id": {
+            "type": "string"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "point": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "raw_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inferred": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "image_id",
+          "bbox",
+          "point",
+          "method",
+          "raw_text",
+          "inferred"
+        ],
+        "additionalProperties": false
+      },
+      "NumberField": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "needs_review",
+              "missing",
+              "corrected"
+            ]
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "status",
+          "confidence",
+          "editable",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "StringField": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "needs_review",
+              "missing",
+              "corrected"
+            ]
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "status",
+          "confidence",
+          "editable",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "Image": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "page_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "preview_url": {
+            "type": "string"
+          },
+          "preview_width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "preview_height": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "page_number",
+          "width",
+          "height",
+          "preview_url",
+          "preview_width",
+          "preview_height"
+        ],
+        "additionalProperties": false
+      },
+      "Anchor": {
+        "type": "object",
+        "properties": {
+          "point_px": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "elevation_m": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "point_px",
+          "elevation_m"
+        ],
+        "additionalProperties": false
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roi_bbox": {
+            "$ref": "#/components/schemas/BBox"
+          }
+        },
+        "required": [
+          "id",
+          "image_id",
+          "name",
+          "roi_bbox"
+        ],
+        "additionalProperties": false
+      },
+      "Project": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "importing",
+              "ready",
+              "failed"
+            ]
+          },
+          "source_name": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Image"
+            }
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Profile"
+            }
+          },
+          "latest_result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "status",
+          "source_name",
+          "images",
+          "profiles",
+          "latest_result_id",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              },
+              "current_revision": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "request_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details",
+              "current_revision",
+              "request_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "Job": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "import",
+              "process",
+              "recompute"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "import",
+              "layout",
+              "wells",
+              "ocr",
+              "calibration",
+              "boundaries",
+              "lithology",
+              "ore",
+              "validation",
+              "done"
+            ]
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "kind",
+          "status",
+          "stage",
+          "progress",
+          "result_id",
+          "result_revision",
+          "error",
+          "created_at",
+          "finished_at"
+        ],
+        "additionalProperties": false
+      },
+      "ImportResponse": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/Job"
+          }
+        },
+        "required": [
+          "project_id",
+          "job"
+        ],
+        "additionalProperties": false
+      },
+      "ProcessRequest": {
+        "type": "object",
+        "properties": {
+          "expected_project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "profile_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "expected_project_revision",
+          "profile_ids"
+        ],
+        "additionalProperties": false
+      },
+      "ProfileInput": {
+        "type": "object",
+        "properties": {
+          "expected_project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roi_bbox": {
+            "$ref": "#/components/schemas/BBox"
+          }
+        },
+        "required": [
+          "expected_project_revision",
+          "image_id",
+          "name",
+          "roi_bbox"
+        ],
+        "additionalProperties": false
+      },
+      "RevisionRequest": {
+        "type": "object",
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "additionalProperties": false
+      },
+      "Calibration": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "needs_review",
+              "missing",
+              "corrected"
+            ]
+          },
+          "vertical_offset_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vertical_m_per_px": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "horizontal_m_per_px": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anchors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Anchor"
+            }
+          }
+        },
+        "required": [
+          "profile_id",
+          "status",
+          "vertical_offset_m",
+          "vertical_m_per_px",
+          "horizontal_m_per_px",
+          "anchors"
+        ],
+        "additionalProperties": false
+      },
+      "Layer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "top_point_px": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bottom_point_px": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "top_depth_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "bottom_depth_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "top_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "bottom_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "lithology_code": {
+            "$ref": "#/components/schemas/StringField"
+          },
+          "lithology_description": {
+            "$ref": "#/components/schemas/StringField"
+          }
+        },
+        "required": [
+          "id",
+          "top_point_px",
+          "bottom_point_px",
+          "top_depth_m",
+          "bottom_depth_m",
+          "top_elevation_m",
+          "bottom_elevation_m",
+          "lithology_code",
+          "lithology_description"
+        ],
+        "additionalProperties": false
+      },
+      "OreInterval": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "top_point_px": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bottom_point_px": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "top_depth_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "bottom_depth_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "top_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "bottom_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "grade_class": {
+            "$ref": "#/components/schemas/GradeField"
+          }
+        },
+        "required": [
+          "id",
+          "top_point_px",
+          "bottom_point_px",
+          "top_depth_m",
+          "bottom_depth_m",
+          "top_elevation_m",
+          "bottom_elevation_m",
+          "grade_class"
+        ],
+        "additionalProperties": false
+      },
+      "Well": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "profile_id": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "axis": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "minItems": 2
+          },
+          "number": {
+            "$ref": "#/components/schemas/StringField"
+          },
+          "collar_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "total_depth_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "bottom_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "water_depth_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "water_elevation_m": {
+            "$ref": "#/components/schemas/NumberField"
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x_m": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "y_m": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "crs": {
+                "type": "string",
+                "enum": [
+                  "local"
+                ]
+              }
+            },
+            "required": [
+              "x_m",
+              "y_m",
+              "crs"
+            ],
+            "additionalProperties": false
+          },
+          "layers_status": {
+            "type": "string",
+            "enum": [
+              "processed",
+              "partial",
+              "not_processed"
+            ]
+          },
+          "ore_status": {
+            "type": "string",
+            "enum": [
+              "processed",
+              "partial",
+              "not_processed"
+            ]
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Layer"
+            }
+          },
+          "ore_intervals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OreInterval"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "profile_id",
+          "image_id",
+          "axis",
+          "number",
+          "collar_elevation_m",
+          "total_depth_m",
+          "bottom_elevation_m",
+          "water_depth_m",
+          "water_elevation_m",
+          "position",
+          "layers_status",
+          "ore_status",
+          "layers",
+          "ore_intervals"
+        ],
+        "additionalProperties": false
+      },
+      "Issue": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "code",
+          "message",
+          "target_id"
+        ],
+        "additionalProperties": false
+      },
+      "Result": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "enum": [
+              "1.0.0"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "automatic",
+              "effective"
+            ]
+          },
+          "calculation_status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "stale"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Profile"
+            }
+          },
+          "calibrations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Calibration"
+            }
+          },
+          "wells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Well"
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "id",
+          "project_id",
+          "revision",
+          "view",
+          "calculation_status",
+          "created_at",
+          "profiles",
+          "calibrations",
+          "wells",
+          "issues"
+        ],
+        "additionalProperties": false
+      },
+      "SetField": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "set_field"
+            ]
+          },
+          "field_id": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "field_id",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "ConfirmField": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "confirm_field"
+            ]
+          },
+          "field_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "field_id"
+        ],
+        "additionalProperties": false
+      },
+      "SetWellAxis": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "set_well_axis"
+            ]
+          },
+          "well_id": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "minItems": 2
+          }
+        },
+        "required": [
+          "op",
+          "well_id",
+          "points"
+        ],
+        "additionalProperties": false
+      },
+      "SetLayerBoundary": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "set_layer_boundary"
+            ]
+          },
+          "layer_id": {
+            "type": "string"
+          },
+          "edge": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom"
+            ]
+          },
+          "point_px": {
+            "$ref": "#/components/schemas/Point"
+          }
+        },
+        "required": [
+          "op",
+          "layer_id",
+          "edge",
+          "point_px"
+        ],
+        "additionalProperties": false
+      },
+      "SetCalibration": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "set_calibration"
+            ]
+          },
+          "profile_id": {
+            "type": "string"
+          },
+          "anchors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Anchor"
+            },
+            "minItems": 2
+          },
+          "horizontal_m_per_px": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "profile_id",
+          "anchors",
+          "horizontal_m_per_px"
+        ],
+        "additionalProperties": false
+      },
+      "Correction": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SetField"
+          },
+          {
+            "$ref": "#/components/schemas/ConfirmField"
+          },
+          {
+            "$ref": "#/components/schemas/SetWellAxis"
+          },
+          {
+            "$ref": "#/components/schemas/SetLayerBoundary"
+          },
+          {
+            "$ref": "#/components/schemas/SetCalibration"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "op",
+          "mapping": {
+            "set_field": "#/components/schemas/SetField",
+            "confirm_field": "#/components/schemas/ConfirmField",
+            "set_well_axis": "#/components/schemas/SetWellAxis",
+            "set_layer_boundary": "#/components/schemas/SetLayerBoundary",
+            "set_calibration": "#/components/schemas/SetCalibration"
+          }
+        }
+      },
+      "CorrectionsRequest": {
+        "type": "object",
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Correction"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "expected_revision",
+          "operations"
+        ],
+        "additionalProperties": false
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "api_version": {
+            "type": "string",
+            "enum": [
+              "1.0.0"
+            ]
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "web",
+              "desktop"
+            ]
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "max_upload_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "ocr_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "api_version",
+          "app_version",
+          "mode",
+          "ready",
+          "max_upload_bytes",
+          "ocr_available"
+        ],
+        "additionalProperties": false
+      },
+      "GradeField": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "value": {
+            "enum": [
+              "lt_0_01_percent",
+              "gte_0_01_percent",
+              null
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "needs_review",
+              "missing",
+              "corrected"
+            ]
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "status",
+          "confidence",
+          "editable",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

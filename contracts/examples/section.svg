@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768" viewBox="0 0 1024 768">
+<rect width="1024" height="768" fill="#faf8f1"/>
+<text x="100" y="35" font-size="20">Synthetic section — API mock</text>
+<path d="M100 110 L300 100 L700 90 L900 105 L900 250 L100 250Z" fill="#f0dfac"/>
+<path d="M100 250 H900 V400 H100Z" fill="#bacbb7"/>
+<g stroke="#313a45" fill="none" stroke-width="2"><path d="M100 110 L300 100 L700 90 L900 105 M100 250 H900 M100 400 H900"/>
+<path d="M300 100 V400 M700 90 V400"/></g>
+<g font-size="16" fill="#313a45"><text x="255" y="80">DEMO-001</text><text x="655" y="70">DEMO-002</text><text x="310" y="115">120 m</text><text x="710" y="105">122 m</text><text x="310" y="420">60 m</text><text x="710" y="420">62 m</text></g>
+<path d="M285 200 H315 V225 H285Z" fill="#c86269"/>
+<g stroke="#288db4" stroke-width="3"><path d="M287 130 H313 M687 130 H713"/></g>
+</svg>

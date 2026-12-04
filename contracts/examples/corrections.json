@@ -1,0 +1,10 @@
+{
+  "expected_revision": 1,
+  "operations": [
+    {
+      "op": "set_field",
+      "field_id": "well-2-water-depth",
+      "value": 8
+    }
+  ]
+}

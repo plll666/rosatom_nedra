@@ -1,0 +1,492 @@
+{
+  "schema_version": "1.0.0",
+  "id": "result-demo",
+  "project_id": "project-demo",
+  "revision": 1,
+  "view": "effective",
+  "calculation_status": "ready",
+  "created_at": "2026-12-04T18:00:00Z",
+  "profiles": [
+    {
+      "id": "profile-demo",
+      "image_id": "image-demo",
+      "name": "Демонстрационный разрез",
+      "roi_bbox": [
+        100,
+        50,
+        900,
+        500
+      ]
+    }
+  ],
+  "calibrations": [
+    {
+      "profile_id": "profile-demo",
+      "status": "ok",
+      "vertical_offset_m": 140,
+      "vertical_m_per_px": 0.2,
+      "horizontal_m_per_px": 0.2,
+      "anchors": [
+        {
+          "point_px": [
+            300,
+            100
+          ],
+          "elevation_m": 120
+        },
+        {
+          "point_px": [
+            300,
+            400
+          ],
+          "elevation_m": 60
+        }
+      ]
+    }
+  ],
+  "wells": [
+    {
+      "id": "well-1",
+      "profile_id": "profile-demo",
+      "image_id": "image-demo",
+      "axis": [
+        [
+          300,
+          100
+        ],
+        [
+          300,
+          400
+        ]
+      ],
+      "number": {
+        "id": "well-1-number",
+        "value": "DEMO-001",
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "collar_elevation_m": {
+        "id": "well-1-collar",
+        "value": 120,
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "total_depth_m": {
+        "id": "well-1-depth",
+        "value": 60,
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "bottom_elevation_m": {
+        "id": "well-1-bottom",
+        "value": 60,
+        "status": "ok",
+        "confidence": null,
+        "editable": false,
+        "evidence": []
+      },
+      "water_depth_m": {
+        "id": "well-1-water-depth",
+        "value": 6,
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "water_elevation_m": {
+        "id": "well-1-water-elevation",
+        "value": 114,
+        "status": "ok",
+        "confidence": null,
+        "editable": false,
+        "evidence": []
+      },
+      "position": {
+        "x_m": 0.0,
+        "y_m": 0,
+        "crs": "local"
+      },
+      "layers_status": "processed",
+      "ore_status": "processed",
+      "layers": [
+        {
+          "id": "well-1-layer-1",
+          "top_point_px": [
+            300,
+            100
+          ],
+          "bottom_point_px": [
+            300,
+            250
+          ],
+          "top_depth_m": {
+            "id": "well-1-layer-1-top_depth_m",
+            "value": 0.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_depth_m": {
+            "id": "well-1-layer-1-bottom_depth_m",
+            "value": 30.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "top_elevation_m": {
+            "id": "well-1-layer-1-top_elevation_m",
+            "value": 120.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_elevation_m": {
+            "id": "well-1-layer-1-bottom_elevation_m",
+            "value": 90.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "lithology_code": {
+            "id": "well-1-layer-1-code",
+            "value": "sand",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          },
+          "lithology_description": {
+            "id": "well-1-layer-1-description",
+            "value": "Песок",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          }
+        },
+        {
+          "id": "well-1-layer-2",
+          "top_point_px": [
+            300,
+            250
+          ],
+          "bottom_point_px": [
+            300,
+            400
+          ],
+          "top_depth_m": {
+            "id": "well-1-layer-2-top_depth_m",
+            "value": 30.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_depth_m": {
+            "id": "well-1-layer-2-bottom_depth_m",
+            "value": 60.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "top_elevation_m": {
+            "id": "well-1-layer-2-top_elevation_m",
+            "value": 90.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_elevation_m": {
+            "id": "well-1-layer-2-bottom_elevation_m",
+            "value": 60.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "lithology_code": {
+            "id": "well-1-layer-2-code",
+            "value": "clay",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          },
+          "lithology_description": {
+            "id": "well-1-layer-2-description",
+            "value": "Глина",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          }
+        }
+      ],
+      "ore_intervals": [
+        {
+          "id": "ore-1",
+          "top_point_px": [
+            300,
+            200
+          ],
+          "bottom_point_px": [
+            300,
+            225
+          ],
+          "grade_class": {
+            "id": "ore-1-grade",
+            "value": "gte_0_01_percent",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          },
+          "top_depth_m": {
+            "id": "ore-1-top_depth_m",
+            "value": 20,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_depth_m": {
+            "id": "ore-1-bottom_depth_m",
+            "value": 25,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "top_elevation_m": {
+            "id": "ore-1-top_elevation_m",
+            "value": 100,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_elevation_m": {
+            "id": "ore-1-bottom_elevation_m",
+            "value": 95,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "well-2",
+      "profile_id": "profile-demo",
+      "image_id": "image-demo",
+      "axis": [
+        [
+          700,
+          90
+        ],
+        [
+          700,
+          400
+        ]
+      ],
+      "number": {
+        "id": "well-2-number",
+        "value": "DEMO-002",
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "collar_elevation_m": {
+        "id": "well-2-collar",
+        "value": 122,
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "total_depth_m": {
+        "id": "well-2-depth",
+        "value": 62,
+        "status": "ok",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "bottom_elevation_m": {
+        "id": "well-2-bottom",
+        "value": 60,
+        "status": "ok",
+        "confidence": null,
+        "editable": false,
+        "evidence": []
+      },
+      "water_depth_m": {
+        "id": "well-2-water-depth",
+        "value": 8,
+        "status": "needs_review",
+        "confidence": null,
+        "editable": true,
+        "evidence": []
+      },
+      "water_elevation_m": {
+        "id": "well-2-water-elevation",
+        "value": 114,
+        "status": "ok",
+        "confidence": null,
+        "editable": false,
+        "evidence": []
+      },
+      "position": {
+        "x_m": 80.0,
+        "y_m": 0,
+        "crs": "local"
+      },
+      "layers_status": "processed",
+      "ore_status": "processed",
+      "layers": [
+        {
+          "id": "well-2-layer-1",
+          "top_point_px": [
+            700,
+            90
+          ],
+          "bottom_point_px": [
+            700,
+            250
+          ],
+          "top_depth_m": {
+            "id": "well-2-layer-1-top_depth_m",
+            "value": 0.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_depth_m": {
+            "id": "well-2-layer-1-bottom_depth_m",
+            "value": 32.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "top_elevation_m": {
+            "id": "well-2-layer-1-top_elevation_m",
+            "value": 122.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_elevation_m": {
+            "id": "well-2-layer-1-bottom_elevation_m",
+            "value": 90.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "lithology_code": {
+            "id": "well-2-layer-1-code",
+            "value": "sand",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          },
+          "lithology_description": {
+            "id": "well-2-layer-1-description",
+            "value": "Песок",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          }
+        },
+        {
+          "id": "well-2-layer-2",
+          "top_point_px": [
+            700,
+            250
+          ],
+          "bottom_point_px": [
+            700,
+            400
+          ],
+          "top_depth_m": {
+            "id": "well-2-layer-2-top_depth_m",
+            "value": 32.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_depth_m": {
+            "id": "well-2-layer-2-bottom_depth_m",
+            "value": 62.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "top_elevation_m": {
+            "id": "well-2-layer-2-top_elevation_m",
+            "value": 90.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "bottom_elevation_m": {
+            "id": "well-2-layer-2-bottom_elevation_m",
+            "value": 60.0,
+            "status": "ok",
+            "confidence": null,
+            "editable": false,
+            "evidence": []
+          },
+          "lithology_code": {
+            "id": "well-2-layer-2-code",
+            "value": "clay",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          },
+          "lithology_description": {
+            "id": "well-2-layer-2-description",
+            "value": "Глина",
+            "status": "ok",
+            "confidence": null,
+            "editable": true,
+            "evidence": []
+          }
+        }
+      ],
+      "ore_intervals": []
+    }
+  ],
+  "issues": [
+    {
+      "id": "issue-water",
+      "severity": "warning",
+      "code": "LOW_CONFIDENCE",
+      "message": "Проверьте глубину воды второй скважины",
+      "target_id": "well-2-water-depth"
+    }
+  ]
+}

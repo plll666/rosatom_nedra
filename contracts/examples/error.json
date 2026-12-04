@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "REVISION_CONFLICT",
+    "message": "Результат изменён. Загрузите актуальную ревизию.",
+    "details": [],
+    "current_revision": 2,
+    "request_id": "request-demo"
+  }
+}
