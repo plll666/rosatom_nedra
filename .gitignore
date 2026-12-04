@@ -20,6 +20,7 @@ dist/
 .idea/
 .vscode/
 .DS_Store
+.local/
 
 # Local datasets, model weights and generated outputs
 /docs/dataset/
@@ -39,3 +40,4 @@ dist/
 /docs/research/geometry_probe/
 /docs/research/dataset_contact_*.jpg
 /docs/research/lithology_handoff.zip
+/docs/research/dataset_inventory.json
