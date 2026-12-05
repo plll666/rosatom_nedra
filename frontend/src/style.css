@@ -195,6 +195,10 @@ header { background: #fbfbf8; }
 .drawing-tools button { min-height: 34px; }
 .trace-tools [role="group"] { display: flex; gap: 5px; flex-wrap: wrap; }
 .trace-tools select { max-width: 100%; }
+.lens-controls { min-width: 0; align-items: center; }
+.lens-controls label { display: flex; gap: 5px; align-items: center; min-width: 0; white-space: nowrap; }
+.lens-controls select { min-width: 0; }
+.trace-empty { color: var(--muted); font-size: .79rem; }
 .zoom { gap: 1px; }
 .zoom button { border-color: transparent; background: transparent; }
 .zoom button:nth-child(2) { min-width: 108px; }

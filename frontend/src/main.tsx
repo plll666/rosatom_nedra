@@ -147,6 +147,11 @@ function App() {
     ? (selectedGeometry.water.y - selectedGeometry.mouth.y) * selectedGeometry.m_per_px : null;
   const imageUrl = page === 1 ? project?.image_url : `/api/projects/${project?.id}/pages/${page}`;
   const selectedTrace = traces.find(trace => trace.id === activeTrace);
+  const lenses = traces.filter(isLens);
+  const otherTraces = traces.filter(trace => !isLens(trace));
+  const selectedLens = lenses.find(trace => trace.id === activeTrace);
+  const canMarkTraces = !!geometry && geometry.wells.length >= 2;
+  const traceControlsDisabled = !!traceMode || !!placement || !!editing || !!busy;
 
   useEffect(() => {
     setActiveTrace(undefined);
@@ -169,7 +174,7 @@ function App() {
   }
 
   function editTrace(trace: SectionTrace) {
-    locateTrace(trace);
+    locateTrace(trace, comparing ? 'compare' : 'source');
     setLinkDraft(undefined);
     setTraceEdit(trace);
     setTraceMode(isLens(trace) ? 'lens' : trace.base ? 'ribbon' : 'contact');
@@ -188,11 +193,17 @@ function App() {
     if (!comparing) chooseView('three', true);
   }
 
-  function locateTrace(trace: SectionTrace) {
-    if (traceMode) return;
+  function locateTrace(trace: SectionTrace, destination?: 'compare' | 'source') {
+    if (traceControlsDisabled || imageFailed) return;
+    const lens = isLens(trace);
+    const nextView = destination ?? (comparing || (isThree && lens) ? 'compare' : 'source');
+    if (lens && nextView === 'compare') {
+      if (!visibleGroups.has('traces')) toggleGroup('traces', true);
+      if (overlayOpacity === 0) setOverlayOpacity(.75);
+    }
     setActiveTrace(trace.id);
     setActiveLink(undefined);
-    if (!comparing) chooseView('source');
+    if (view !== nextView) chooseView(nextView);
     locate({ point: trace.roof[0], bottom: trace.roof[trace.roof.length - 1] });
   }
 
@@ -584,21 +595,33 @@ function App() {
             </div>
             <button className="quiet legend-button" type="button" onClick={() => setShowLegend(true)}>Условные обозначения</button>
           </div>
-          {!!geometry && geometry.wells.length >= 2 && !imageFailed && <div className="drawing-tools trace-tools">
-            <div role="group" aria-label="Разметка геологических границ">
-              <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy} onClick={() => beginTrace('lens')}>Разметить линзу</button>
-              <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy} onClick={() => beginTrace('ribbon')}>Разметить пласт</button>
-              <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy} onClick={() => beginTrace('contact')}>Разметить границу</button>
-            </div>
-            {!!traces.length && <select aria-label="Показать контур на исходнике" value={activeTrace ?? ''}
-              disabled={!!traceMode || !!placement} onChange={event => {
-                const trace = traces.find(item => item.id === event.currentTarget.value);
+          {!imageFailed && (canMarkTraces || isThree || traces.length > 0) && <div className="drawing-tools trace-tools">
+            {canMarkTraces && <div role="group" aria-label="Разметка геологических границ">
+              <button type="button" disabled={traceControlsDisabled} onClick={() => beginTrace('lens')}>Разметить линзу</button>
+              <button type="button" disabled={traceControlsDisabled} onClick={() => beginTrace('ribbon')}>Разметить пласт</button>
+              <button type="button" disabled={traceControlsDisabled} onClick={() => beginTrace('contact')}>Разметить границу</button>
+            </div>}
+            {lenses.length > 0 ? <div className="lens-controls" role="group" aria-label="Линзы на листе">
+              <label>Линзы ({lenses.length}) <select aria-label="Выбрать линзу" value={selectedLens?.id ?? ''}
+                disabled={traceControlsDisabled} onChange={event => {
+                  const trace = lenses.find(item => item.id === event.currentTarget.value);
+                  if (trace) locateTrace(trace);
+                }}>
+                <option value="" disabled>Выбрать линзу</option>
+                {lenses.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
+              </select></label>
+              {isThree && selectedLens && <button type="button" disabled={traceControlsDisabled}
+                onClick={() => locateTrace(selectedLens)}>Найти на листе</button>}
+            </div> : isThree && <span className="trace-empty">На этом листе нет размеченных линз.</span>}
+            {!!otherTraces.length && <select aria-label="Показать другой контур на исходнике" value={selectedLens ? '' : activeTrace ?? ''}
+              disabled={traceControlsDisabled} onChange={event => {
+                const trace = otherTraces.find(item => item.id === event.currentTarget.value);
                 if (trace) locateTrace(trace);
               }}>
-              <option value="" disabled>Показать контур на исходнике</option>
-              {traces.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
+              <option value="" disabled>Другие контуры</option>
+              {otherTraces.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
             </select>}
-            {selectedTrace && <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy}
+            {canMarkTraces && selectedTrace && <button type="button" disabled={traceControlsDisabled}
               onClick={() => editTrace(selectedTrace)}>{isLens(selectedTrace) ? 'Редактировать линзу' : 'Редактировать контур'}</button>}
           </div>}
           <div className={comparing ? 'section-panes side-by-side' : 'section-panes'}>
