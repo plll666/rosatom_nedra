@@ -149,6 +149,13 @@ function App() {
     locate(target);
   }
 
+  function locateWellOnSource(index: number) {
+    const position = geometry?.wells.find(well => well.number === rows[index].number);
+    if (!position || imageFailed) return;
+    selectWell(index);
+    locateOnSource({ point: position.mouth, bottom: position.bottom });
+  }
+
   function choosePage(next: number) {
     if (placement) return;
     setPage(next);
@@ -393,9 +400,13 @@ function App() {
                 <th scope="row"><div className="well-cell-actions">
                   {isThree ? <button type="button" aria-pressed={selection === index}>{well.number}</button> :
                     editCell(index, 'number', 'номер', well.number)}
-                  {!isThree && needsReview(well) && <span className="review-mark" aria-label="Есть пропуски" title="Есть пропуски">!</span>}
-                  {!isThree && <button type="button" className="show-well" disabled={!!placement}
-                    aria-label={`Показать скважину № ${well.number} на чертеже`} title="Показать на чертеже"><Icon name="fit" /></button>}
+                  {needsReview(well) && <span className="review-mark" aria-label="Есть пропуски" title="Есть пропуски">!</span>}
+                  <button type="button" className="show-well"
+                    disabled={!!placement || (isThree && (imageFailed || !geometry?.wells.some(item => item.number === well.number)))}
+                    aria-label={`Показать скважину № ${well.number} на чертеже`} title="Показать на чертеже"
+                    onClick={isThree ? event => { event.stopPropagation(); locateWellOnSource(index); } : undefined}>
+                    <Icon name="fit" />
+                  </button>
                 </div>
                 </th>
                 <td>{isThree ? meters(well.mouth_elevation) : editCell(index, 'mouth', 'отметку устья', well.mouth_elevation === null ? <Missing field="отметка устья" /> : meters(well.mouth_elevation))}</td>
@@ -406,18 +417,18 @@ function App() {
             {selected && selection !== null && <section className="layers" aria-label={`Скважина № ${selected.number}`}><div className="selected-head"><h3>Скважина № {selected.number}</h3><button className="quiet" disabled={!!busy || !!placement} onClick={() => edit(selection)}>Редактировать скважину</button></div>
               <div className="layers-body">
                 {selectedGeometry ? <>
-                  {!isThree && <div className="anchor-links" aria-label="Показать якорь на чертеже">
-                    <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locate({ point: selectedGeometry.mouth })}>Устье</button>
-                    <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locate({ point: selectedGeometry.bottom })}>
+                  <div className="anchor-links" aria-label="Показать якорь на чертеже">
+                    <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locateOnSource({ point: selectedGeometry.mouth })}>Устье</button>
+                    <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locateOnSource({ point: selectedGeometry.bottom })}>
                       {selectedGeometry.bottom_depth_m == null ? 'Забой' : `Забой: ${meters(selectedGeometry.bottom_depth_m)} м от устья`}
                     </button>
                     {selectedGeometry.water && <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => {
-                      if (selectedGeometry.water) locate({ point: selectedGeometry.water });
+                      if (selectedGeometry.water) locateOnSource({ point: selectedGeometry.water });
                     }}>Вода по листу</button>}
                     {selectedGeometry.water_table_point && <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => {
-                      if (selectedGeometry.water_table_point) locate({ point: selectedGeometry.water_table_point });
+                      if (selectedGeometry.water_table_point) locateOnSource({ point: selectedGeometry.water_table_point });
                     }}>Вода по таблице</button>}
-                  </div>}
+                  </div>
                   <p className={selectedGeometry.rms_m != null && selectedGeometry.rms_m > .5 ? 'geometry-warning' : undefined}>
                   {geometry?.source === 'ocr' ? 'Якоря предложены OCR. ' : ''}
                   {selectedGeometry.rms_m == null ? 'Масштаб не проверен по воде.' : `Расхождение по воде: ${meters(selectedGeometry.rms_m)} м.`}
@@ -439,6 +450,11 @@ function App() {
                         locate({ point: position });
                       }}
                       aria-label={`Показать подошву ${index + 1}: ${value} м`}>{value}</button> : value)}
+                    {isThree && position && !imageFailed && <button type="button" className="layer-link layer-placement-link"
+                      aria-label={`Показать подошву слоя ${index + 1} на чертеже`}
+                      onClick={() => { setSelectedLayerIndex(index); locateOnSource({ point: position }); }}>
+                      На чертеже
+                    </button>}
                     {!isThree && !imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!busy}
                       aria-label={`${position ? 'Уточнить' : 'Указать'} подошву слоя ${index + 1} на чертеже`}
                       onClick={() => { setHighlighted(undefined); setPlacement({ number: selected.number, index, elevation }); }}>
