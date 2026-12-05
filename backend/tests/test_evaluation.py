@@ -42,12 +42,18 @@ class EvaluationTest(unittest.TestCase):
     def test_ranking_and_missing_layers(self):
         reference = TableData(boreholes=[Borehole(number='321', layers=[
             Layer(bottom_elevation=15, description='граниты'), Layer(bottom_elevation=10, description='алевриты')])])
-        actual = TableData(boreholes=[Borehole(number='321', layers=[Layer(bottom_elevation=15, description='гнейсы')])])
+        actual = TableData(boreholes=[Borehole(number='321', layers=[
+            Layer(bottom_elevation=15, description='гнейсы'), Layer(bottom_elevation=7)])])
         report = evaluate([(reference, actual, {'321': [['гнейсы', 'граниты']]})])
         self.assertEqual(report['characters']['score'], 1)
         self.assertEqual(report['lithology']['top1'], 0)
         self.assertEqual(report['lithology']['top3'], .5)
         self.assertEqual(report['lithology']['confusion_matrix']['алевриты']['(пропуск)'], 1)
+        self.assertEqual(report['boundaries']['wells'], [{
+            'sheet_index': 0, 'reference_number': '321', 'predicted_number': '321',
+            'matched': 1, 'reference': 2, 'predicted': 2,
+            'missed_elevations_m': [10], 'extra_elevations_m': [7],
+        }])
 
     def test_annotation_requires_points_inside_image(self):
         with self.assertRaises(ValidationError):
@@ -93,7 +99,8 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual(sheet['C2'].value, 0)
             self.assertIsNone(sheet['B2'].value)
             warned = {cell.coordinate for row in sheet.iter_rows(min_row=2) for cell in row if cell.comment}
-            self.assertEqual(warned, {'B2', 'D2', 'AQ2', 'C3', 'D3', 'E3'})
+            self.assertEqual(warned, {'B2', 'D2', 'AQ2', 'D3', 'E3'})
+            self.assertNotIn('C2:C3', {str(rule.sqref) for rule in sheet.conditional_formatting})
             self.assertEqual({cell.value for (cell,) in issues.iter_rows(min_row=4, min_col=3, max_col=3)}, warned)
             self.assertEqual(issues['C4'].hyperlink.location, 'Sheet1!B2')
             self.assertIn('Sheet1!B2', issues['D4'].value)

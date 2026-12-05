@@ -1,10 +1,52 @@
+import { useEffect, useRef } from 'react';
+
 const official = 'https://nedra.rosatom.ru';
+const rosatom = 'https://www.rosatom.ru';
 
 export function Brand() {
   return <div className="brand">
     <img src="/brand/rosatom-nedra.svg" width="164" height="43" alt="РОСАТОМ НЕДРА" />
     <span>Инженерная рабочая среда</span>
   </div>;
+}
+
+export function RosatomMenu() {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    function dismissOutside(event: PointerEvent) {
+      const details = menu.current;
+      if (details?.open && event.target instanceof Node && !details.contains(event.target)) details.open = false;
+    }
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => document.removeEventListener('pointerdown', dismissOutside);
+  }, []);
+
+  function close() {
+    if (!menu.current?.open) return;
+    menu.current.open = false;
+    trigger.current?.focus();
+  }
+
+  return <details className="rosatom-menu" ref={menu} onKeyDown={event => {
+    if (event.key === 'Escape') close();
+  }}>
+    <summary ref={trigger} aria-label="Меню Росатома" title="Меню Росатома">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+        <path d="M4 6h16M4 12h16M4 18h16" />
+      </svg>
+    </summary>
+    <nav className="rosatom-menu-panel" aria-label="Официальные ресурсы Росатома">
+      <h2>Ресурсы Росатома</h2>
+      <p>Госкорпорация «Росатом» основана в 2007 году.</p>
+      <a href={`${rosatom}/about/`} target="_blank" rel="noreferrer" onClick={close}>О Росатоме <span aria-hidden="true">↗</span></a>
+      <a href={`${rosatom}/divisions/`} target="_blank" rel="noreferrer" onClick={close}>Дивизионы <span aria-hidden="true">↗</span></a>
+      <a href={`${rosatom}/press_center/news/`} target="_blank" rel="noreferrer" onClick={close}>Новости <span aria-hidden="true">↗</span></a>
+      <a href={official} target="_blank" rel="noreferrer" onClick={close}>Росатом Недра <span aria-hidden="true">↗</span></a>
+      <small>Ссылки откроются в новой вкладке</small>
+    </nav>
+  </details>;
 }
 
 export function Footer() {

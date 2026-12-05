@@ -177,6 +177,14 @@ def refine_mouth_on_relief(surface: np.ndarray, mouth: Anchor, unit: int) -> Anc
     return mouth
 
 
+def water_depth_fits(mouth: Anchor, bottom: Anchor, y: float, depth: float) -> bool:
+    bottom_depth = float(bottom.text)
+    if not (mouth.y < y < bottom.y and 0 < depth < bottom_depth):
+        return False
+    metres_per_pixel = bottom_depth / (bottom.y - mouth.y)
+    return abs(y - mouth.y - depth / metres_per_pixel) <= max(3, 1 / metres_per_pixel)
+
+
 def find_water(blue: np.ndarray, pale_blue: np.ndarray, mouth: Anchor, bottom: Anchor,
                label: Label, unit: int) -> Anchor | None:
     start = max(round(mouth.y), label.bottom)
@@ -194,11 +202,18 @@ def find_water(blue: np.ndarray, pale_blue: np.ndarray, mouth: Anchor, bottom: A
         if any(right - left + 1 >= span * 2 and left <= x + 2 and right >= x - 2
                for left, right, _ in horizontal_runs(pale_blue, y, y + 1, x, unit * 1.5)):
             pale_bands.append(y)
-    runs = [list(group) for _, group in groupby(enumerate(bands or pale_bands), lambda pair: pair[1] - pair[0])]
-    if len(runs) != 1:
-        return None
-    y = sum(value for _, value in runs[0]) / len(runs[0])
-    return Anchor(x=mouth.x + (y - mouth.y) * slope, y=y, text=label.text)
+    for rows in (bands, pale_bands):
+        marks = []
+        for _, group in groupby(enumerate(rows), lambda pair: pair[1] - pair[0]):
+            y = float(np.mean([value for _, value in group]))
+            if water_depth_fits(mouth, bottom, y, float(label.text)):
+                marks.append(y)
+        if marks:
+            if len(marks) == 1:
+                y = marks[0]
+                return Anchor(x=mouth.x + (y - mouth.y) * slope, y=y, text=label.text)
+            return None
+    return None
 
 
 def find_bottom_ticks(dark: np.ndarray, faint: np.ndarray, mouth: Anchor, unit: int,

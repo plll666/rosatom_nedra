@@ -30,6 +30,10 @@ def save_project(project: ProjectInfo) -> None:
     write_json(path, project.model_dump_json(indent=2))
 
 
+def project_revision(project: ProjectInfo) -> int:
+    return (PROJECTS_DIR / f'{project.id}.json').stat().st_mtime_ns
+
+
 def write_json(path: Path, contents: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
@@ -85,7 +89,12 @@ def load_project(project_id: str) -> ProjectInfo | None:
     path = PROJECTS_DIR / f"{project_id}.json"
     if not path.exists():
         return None
-    return ProjectInfo.model_validate_json(path.read_text(encoding="utf-8"))
+    project = ProjectInfo.model_validate_json(path.read_text(encoding="utf-8"))
+    if 'extracted_pages' not in project.model_fields_set and not project.demo:
+        directory = annotations_path(project, 1).parent
+        project.extracted_pages = sorted(int(match[1]) for item in directory.glob('ocr-*.json')
+                                         if (match := re.fullmatch(r'ocr-(\d+)\.json', item.name)))
+    return project
 
 
 def update_table(project_id: str, table: TableData) -> ProjectInfo | None:

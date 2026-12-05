@@ -9,10 +9,11 @@ from time import perf_counter
 
 from ..evaluation.annotation import Annotation
 from ..evaluation.geometry import SheetDatum, check_geometry, check_sheet_datum, summarize_geometry
-from ..evaluation.metrics import evaluate
+from ..evaluation.metrics import evaluate, lithology_rankings
 from ..export_xlsx import read_workbook
 from ..geometry import annotation_from_ocr
-from ..models import TableData
+from ..legend import SOURCES
+from ..models import OreLegend, TableData
 from ..pipeline import run_with_evidence
 
 
@@ -47,7 +48,7 @@ def read_reference(path: Path) -> tuple[TableData, int | None]:
     return TableData.model_validate(data), None
 
 
-def evaluate_dataset(root: Path) -> tuple[dict, float]:
+def evaluate_dataset(root: Path, ore_legend_override: OreLegend | None = None) -> tuple[dict, float]:
     entries = dataset_entries(root)
     if not entries:
         raise ValueError('Не найдено пар «изображение + эталон»')
@@ -68,11 +69,15 @@ def evaluate_dataset(root: Path) -> tuple[dict, float]:
                 render_pdf(image, source, page)
             elif page != 1:
                 raise ValueError(f'{image}: растровый файл имеет одну страницу')
-            prediction, _, evidence = run_with_evidence(source)
-            samples.append((reference, prediction, {}))
+            legend = entry.get('legend')
+            ore_legend = ore_legend_override or (legend if legend in SOURCES else None)
+            prediction, _, evidence = run_with_evidence(source, auto_lithology=legend is None or legend in SOURCES,
+                                                        ore_legend=ore_legend)
+            samples.append((reference, prediction, lithology_rankings(evidence)))
             image_name = image.relative_to(root).as_posix()
             sheets.append({'image': image_name, 'page': page,
-                           'reference': reference_path.relative_to(root).as_posix(), 'legend': entry.get('legend')})
+                           'reference': reference_path.relative_to(root).as_posix(), 'legend': legend,
+                           'ore_legend': ore_legend})
             reviewed_path = entry.get('anchors')
             reviewed = Annotation.model_validate_json(reviewed_path.read_text(encoding='utf-8')) if reviewed_path else None
             for row in check_geometry(reference, annotation_from_ocr(evidence, page), reviewed):
@@ -87,10 +92,9 @@ def evaluate_dataset(root: Path) -> tuple[dict, float]:
                                      'm_per_px': datum.m_per_px, 'wells': check_sheet_datum(datum, reference, reviewed)})
     report = evaluate(samples)
     report['sheets'] = sheets
-    report['extractor'] = 'ocr-baseline'
+    report['extractor'] = 'ocr-and-layer-proposals'
     report['geometry'] = summarize_geometry(geometry_checks)
     report['geometry']['sheet_datums'] = datum_checks
-    report['not_implemented'] = ['lithology', 'boundaries', 'ore']
     return report, perf_counter() - started
 
 
@@ -99,7 +103,9 @@ def write_report(report: dict, output: Path) -> None:
     text = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2)
     (output / 'report.json').write_text(text + '\n', encoding='utf-8')
     lithology = report['lithology']
+    boundaries = report['boundaries']
     well_numbers = report['well_numbers']
+    ore = report['ore']
     rows = ''.join(f'<tr><th>{escape(name)}</th><td>{count["reference"]}</td>'
                    f'<td>{count["predicted"]}</td><td>{count["top1"]}</td><td>{count["top3"]}</td></tr>'
                    for name, count in sorted(lithology['by_class'].items()))
@@ -109,6 +115,16 @@ def write_report(report: dict, output: Path) -> None:
 
     def meters(value: float | None) -> str:
         return '—' if value is None else f'{value:.3f}'.replace('.', ',')
+
+    boundary_rows = []
+    for well in boundaries['wells']:
+        sheet = report['sheets'][well['sheet_index']]
+        missed = '; '.join(map(meters, well['missed_elevations_m'])) or '—'
+        extra = '; '.join(map(meters, well['extra_elevations_m'])) or '—'
+        boundary_rows.append(
+            f'<tr><td>{escape(sheet["image"])}, стр. {sheet["page"]}</td>'
+            f'<th>{escape(well["reference_number"] or "—")} / {escape(well["predicted_number"] or "—")}</th>'
+            f'<td>{well["matched"]} / {well["reference"]} / {well["predicted"]}</td><td>{missed}</td><td>{extra}</td></tr>')
 
     geometry_rows = []
     for well in geometry['wells']:
@@ -141,7 +157,7 @@ def write_report(report: dict, output: Path) -> None:
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оценка извлечения</title>'
         '<style>body{font:16px system-ui;margin:2rem;max-width:76rem}th,td{text-align:left;padding:.35rem}'
         'table{border-collapse:collapse}tr{border-bottom:1px solid #ddd}</style>'
-        f'<h1>Оценка базового OCR</h1><p>Числовые символы в номере, устье и отметке воды: {characters}.</p>'
+        f'<h1>Оценка распознавания разрезов</h1><p>Числовые символы в номере, устье и отметке воды: {characters}.</p>'
         f'<p>Совпали номера {well_numbers["matched"]} из {well_numbers["reference"]} эталонных скважин; '
         f'строк предложено: {well_numbers["predicted"]}.</p>'
         f'<p>Автоматическая геометрия, контроль по воде: {geometry["within_tolerance"]} из '
@@ -154,10 +170,15 @@ def write_report(report: dict, output: Path) -> None:
         '<th>Проверка OCR</th></tr></thead>'
         f'<tbody>{"".join(geometry_rows)}</tbody></table>'
         f'{"".join(datum_sections)}'
-        f'<p>Классы литологии: {lithology["predicted_classes"]} извлечено, '
-        f'{lithology["reference_classes"]} в эталоне.</p>'
-        '<p>Литология, границы и оруднение: алгоритмы не реализованы; '
-        'пропуски учтены в сквозной оценке. Качество классификатора не проверено.</p>'
+         f'<p>Подошвы в допуске ±0,5 м: {boundaries["matched"]} из {boundaries["reference"]} эталонных; '
+         f'предложено {boundaries["predicted"]}.</p>'
+         '<table><thead><tr><th>Лист</th><th>Скважина (эталон / OCR)</th><th>Совпали / эталон / предложено</th>'
+         '<th>Пропущенные отметки, м</th><th>Лишние отметки, м</th></tr></thead>'
+         f'<tbody>{"".join(boundary_rows)}</tbody></table>'
+         f'<p>Оруднение: совпали обе границы (±0,5 м) у {ore["matched"]} из {ore["reference_intervals"]} интервалов; '
+         f'лишних или неверных интервалов: {ore["false_positives"]}. Допущение о легенде указано в полных метриках.</p>'
+         f'<p>Кандидаты литологии проверены для {lithology["checked_classes"]} из {lithology["reference_classes"]} '
+         'эталонных классов. Пропуски учтены в сквозной оценке.</p>'
         '<table><thead><tr><th>Класс эталона</th><th>Слоёв</th><th>Предсказаний</th>'
         f'<th>Верно top-1</th><th>Верно top-3</th></tr></thead><tbody>{rows}</tbody></table>'
         f'<details><summary>Полные метрики</summary><pre>{escape(text)}</pre></details></html>', encoding='utf-8')
@@ -167,8 +188,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dataset', type=Path, required=True)
     parser.add_argument('--output', type=Path, default=Path('data/evaluation'))
+    parser.add_argument('--ore-legend', choices=('annex-10', 'annex-66'), help='Явное допущение для проверки оруднения')
     args = parser.parse_args()
-    report, seconds = evaluate_dataset(args.dataset.resolve())
+    report, seconds = evaluate_dataset(args.dataset.resolve(), args.ore_legend)
     write_report(report, args.output)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     print(f'Elapsed: {seconds:.2f} s; reports: {args.output}')

@@ -185,6 +185,8 @@ class GeometryTest(unittest.TestCase):
         wells = detect_anchors(image, matches, [elevation, depth, water])
         self.assertEqual(wells[0].water.y, 77)
         image[86:89, 35:58] = [213, 243, 240]
+        self.assertEqual(detect_anchors(image, matches, [elevation, depth, water])[0].water.y, 77)
+        image[76:79, 35:58] = 255
         self.assertIsNone(detect_anchors(image, matches, [elevation, depth, water])[0].water)
 
     def test_scale_control_and_projection(self):

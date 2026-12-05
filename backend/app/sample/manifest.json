@@ -2,6 +2,7 @@
   "directories": [
     {
       "path": ".",
+      "legend": "annex-23",
       "sheets": [
         {
           "image": "Разрез_1.jpg", "reference": "Разрез_1.xlsx", "anchors": "geometry-anchors.json",

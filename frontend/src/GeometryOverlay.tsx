@@ -2,7 +2,8 @@ export type Point = { x: number; y: number };
 export type FocusTarget = { point: Point; bottom?: Point };
 export type LayerPlacement = { number: string; index: number; elevation: number };
 export type LayerPosition = Point & { index: number };
-export type Geometry = { width: number; height: number; source: 'ocr' | 'manual'; manual_layers?: Record<string, LayerPosition[]>; wells: { number: string; mouth: Point; bottom: Point; water: Point | null;
+export type Geometry = { width: number; height: number; source: 'ocr' | 'manual'; manual_layers?: Record<string, LayerPosition[]>;
+  lithology_suggestions?: Record<string, { index: number; names: string[]; automatically_filled?: boolean }[]>; wells: { number: string; mouth: Point; bottom: Point; water: Point | null;
   water_table_point?: Point | null; bottom_depth_m?: number; m_per_px: number; rms_m: number | null; layers: LayerPosition[] }[] };
 
 export function GeometryOverlay({ geometry, zoom, selected, onHover }: { geometry: Geometry; zoom: number;

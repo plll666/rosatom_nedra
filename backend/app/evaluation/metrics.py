@@ -79,6 +79,11 @@ def compare_boundaries(reference: list[Layer], prediction: list[Layer], toleranc
     return dict(previous[-1][1])
 
 
+def lithology_rankings(evidence: dict) -> dict[str, list[list[str]]]:
+    return {number: [[candidate['name'] for candidate in item['lithology_candidates']] for item in layers]
+            for number, layers in evidence.get('layer_proposals', {}).items()}
+
+
 def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]]]]) -> dict:
     fields = defaultdict(Counter)
     confusion = defaultdict(Counter)
@@ -86,7 +91,10 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
     produced_classes = set()
     well_numbers = Counter()
     boundary = Counter()
+    boundary_wells = []
     interval_support = interval_matches = interval_false_positives = 0
+    interval_kinds = defaultdict(Counter)
+    interval_wells = []
 
     def measure(key: str, left, right):
         expected, actual = number_text(left), number_text(right)
@@ -94,7 +102,7 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
         fields[key].update(reference=len(expected), substitutions=substitutions,
                            deletions=deletions, insertions=insertions)
 
-    for reference, prediction, rankings in samples:
+    for sheet, (reference, prediction, rankings) in enumerate(samples):
         expected_numbers = Counter(well.number for well in reference.boreholes)
         predicted_numbers = Counter(well.number for well in prediction.boreholes)
         well_numbers.update(reference=len(reference.boreholes), predicted=len(prediction.boreholes),
@@ -105,8 +113,16 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
             left_layers = expected.layers if expected else []
             right_layers = actual.layers if actual else []
             mapping = compare_boundaries(left_layers, right_layers)
-            boundary.update(reference=sum(layer.bottom_elevation is not None for layer in left_layers),
-                            predicted=sum(layer.bottom_elevation is not None for layer in right_layers), matched=len(mapping))
+            matched_predictions = set(mapping.values())
+            missed = [layer.bottom_elevation for i, layer in enumerate(left_layers)
+                      if layer.bottom_elevation is not None and i not in mapping]
+            extra = [layer.bottom_elevation for i, layer in enumerate(right_layers)
+                     if layer.bottom_elevation is not None and i not in matched_predictions]
+            counts = {'reference': len(mapping) + len(missed), 'predicted': len(mapping) + len(extra), 'matched': len(mapping)}
+            boundary.update(counts)
+            boundary_wells.append({'sheet_index': sheet, 'reference_number': expected.number if expected else None,
+                                   'predicted_number': actual.number if actual else None, **counts,
+                                   'missed_elevations_m': missed, 'extra_elevations_m': extra})
             for layer in right_layers:
                 if layer.description.strip():
                     produced_classes.add(normalize(layer.description))
@@ -124,16 +140,21 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
                 classes[key].update(reference=1, predicted=int(bool(normalized)),
                                     top1=int(normalized[:1] == [key]), top3=int(key in normalized))
                 confusion[key][normalized[0] if normalized else '(пропуск)'] += 1
+            ore_matches = {}
             for kind in ('uranium_001', 'uranium_below_001'):
                 left = getattr(expected, kind, None)
                 right = getattr(actual, kind, None)
-                if left and left.top is not None and left.bottom is not None:
-                    interval_support += 1
-                    if (right and right.top is not None and right.bottom is not None
-                            and abs(left.top - right.top) <= 0.5 and abs(left.bottom - right.bottom) <= 0.5):
-                        interval_matches += 1
-                elif right and right.top is not None and right.bottom is not None:
-                    interval_false_positives += 1
+                has_reference = left is not None and left.top is not None and left.bottom is not None
+                has_prediction = right is not None and right.top is not None and right.bottom is not None
+                matched = (has_reference and has_prediction and abs(left.top - right.top) <= .5
+                           and abs(left.bottom - right.bottom) <= .5)
+                interval_support += has_reference
+                interval_matches += matched
+                interval_false_positives += has_prediction and not matched
+                interval_kinds[kind].update(reference=int(has_reference), predicted=int(has_prediction), matched=int(matched))
+                ore_matches[kind] = {'reference': left.model_dump() if has_reference else None,
+                                     'prediction': right.model_dump() if has_prediction else None, 'matched': matched}
+            interval_wells.append({'sheet_index': sheet, 'number': (expected or actual).number, **ore_matches})
 
     def rate(top: int, total: int) -> float | None:
         return top / total if total else None
@@ -159,8 +180,9 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
                       'top1': rate(class_total['top1'], class_total['reference']),
                       'top3': rate(class_total['top3'], class_total['reference']),
                       'by_class': dict(classes), 'confusion_matrix': dict(confusion)},
-        'boundaries': {**boundary, 'tolerance_m': 0.5, 'precision': rate(boundary['matched'], boundary['predicted']),
-                       'recall': rate(boundary['matched'], boundary['reference'])},
+         'boundaries': {**boundary, 'tolerance_m': 0.5, 'precision': rate(boundary['matched'], boundary['predicted']),
+                        'recall': rate(boundary['matched'], boundary['reference']), 'wells': boundary_wells},
         'ore': {'reference_intervals': interval_support, 'matched': interval_matches,
-                'false_positives': interval_false_positives, 'tolerance_m': 0.5},
+                'false_positives': interval_false_positives, 'tolerance_m': 0.5,
+                'by_threshold': dict(interval_kinds), 'wells': interval_wells},
     }

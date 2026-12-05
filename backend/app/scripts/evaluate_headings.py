@@ -92,7 +92,7 @@ def main() -> None:
     with TemporaryDirectory() as directory:
         source = Path(directory) / 'page.png'
         render_pdf(args.pdf, source, truth['page'])
-        table, _, evidence = run_with_evidence(source)
+        table, _, evidence = run_with_evidence(source, extract_layers=False)
 
     reference = [Borehole.model_validate(row) for row in truth['wells']]
     transcription = {row['number']: row for row in truth['wells']}

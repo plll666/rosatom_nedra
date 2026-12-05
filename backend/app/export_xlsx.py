@@ -12,7 +12,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 
-from .models import Borehole, Layer, TableData, UraniumInterval
+from .models import Borehole, Layer, OreLegend, TableData, UraniumInterval
+from .ore import ore_labels
 
 MAX_LAYER_PAIRS = 18  # как в примере: столбцы D–AM
 
@@ -22,8 +23,8 @@ CELL_FONT = Font(name="Calibri", size=11, color="263C43")
 NUMBER_FONT = Font(name="Calibri", size=11, bold=True, color="244D55")
 ROW_FILLS = tuple(PatternFill("solid", fgColor=color) for color in ("FFFFFF", "EFF5F3"))
 # Excel reads the background color for conditional fills.
-MISSING_FILL = PatternFill(bgColor="FFFCE1E0")
-MISSING_FONT = Font(color="9B2424", bold=True)
+MISSING_FILL = PatternFill(bgColor="FFE2ECE8")
+MISSING_FONT = Font(color="405A56", bold=True)
 BOTTOM = Side(style="thin", color="DEE7E4")
 SECTION_EDGE = Side(style="thin", color="BACCC7")
 BORDER = Border(bottom=BOTTOM)
@@ -54,16 +55,16 @@ def highlight_missing(sheet, column: str, first: int, last: int, counterpart: st
 def add_check_sheet(workbook: Workbook, issues: list[tuple[str, str, str]]) -> None:
     sheet = workbook.create_sheet('Проверка')
     sheet.sheet_view.showGridLines = False
-    sheet.sheet_properties.tabColor = '9B2424'
+    sheet.sheet_properties.tabColor = '617976'
     sheet.merge_cells('A1:D1')
     title = sheet['A1']
-    title.value = 'Заполните красные ячейки на листе Sheet1 по исходному разрезу.'
+    title.value = 'Заполните выделенные ячейки на листе Sheet1 по исходному разрезу.'
     title.alignment = LEFT
     title.font = CELL_FONT
     sheet.row_dimensions[1].height = 30
     sheet.merge_cells('A2:D2')
     sheet['A2'] = ('Ниже — пропуски на момент выгрузки. Если стереть значение в Sheet1, '
-                   'следите за красной подсветкой на самом листе.')
+                   'проверьте подсветку на самом листе.')
     sheet['A2'].alignment = LEFT
     sheet['A2'].font = CELL_FONT
     sheet.row_dimensions[2].height = 32
@@ -116,7 +117,7 @@ def read_workbook(source) -> TableData:
         workbook.close()
 
 
-def build_workbook(table: TableData) -> Workbook:
+def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> Workbook:
     wb = Workbook()
     ws = wb.active
     ws.title = "Sheet1"
@@ -130,9 +131,11 @@ def build_workbook(table: TableData) -> Workbook:
     for i in range(1, MAX_LAYER_PAIRS + 1):
         headers.append(f"Абсолютная отметка подошвы слоя {i}")
         headers.append(f"Описание слоя {i}")
-    headers.append("Урановые оруднения с бортовым содержанием 0.01% и более")
-    headers.extend([None, "Верхняя граница < 0,01%, м от устья",
-                    "Нижняя граница < 0,01%, м от устья"])
+    first_threshold, second_threshold = ore_labels(ore_legend)
+    headers.append(f'Урановые оруднения: {first_threshold} при бортовом содержании 0,01%'
+                   if ore_legend == 'annex-66' else 'Урановые оруднения с бортовым содержанием 0.01% и более')
+    headers.extend([None, f'Верхняя граница {second_threshold}, м от устья',
+                    f'Нижняя граница {second_threshold}, м от устья'])
 
     widths = [17, 19, 22] + [18, 36] * MAX_LAYER_PAIRS + [19, 19, 21, 21]
     header_lines = 1
@@ -147,8 +150,8 @@ def build_workbook(table: TableData) -> Workbook:
             available_width = width + widths[col] if col == 40 else width
             header_lines = max(header_lines, wrapped_lines(title, available_width - 4))
     ws.merge_cells('AN1:AO1')
-    ws['A1'].comment = Comment('Красная заливка отмечает пропуск. Заполните выделенные ячейки по разрезу. '
-                              'Пустые пары для отсутствующих интервалов и свободные пары слоёв допустимы.', 'Росатом Недра')
+    ws['A1'].comment = Comment('Заливка отмечает пропуск обязательного значения. Заполните его по разрезу. '
+                              'Пустая отметка воды и пары для отсутствующих слоёв и интервалов допустимы.', 'Росатом Недра')
 
     layer_counts = []
     interval_rows = {40: set(), 42: set()}
@@ -160,7 +163,7 @@ def build_workbook(table: TableData) -> Workbook:
             borehole.mouth_elevation,
             borehole.water_elevation,
         ]
-        missing = {col for col in (2, 3) if values[col - 1] is None}
+        missing = {2} if borehole.mouth_elevation is None else set()
         expected_layers = max(1, len(borehole.layers))
         layer_counts.append(expected_layers)
         row_lines = max(1, wrapped_lines(number, widths[0] - 3))
@@ -195,13 +198,13 @@ def build_workbook(table: TableData) -> Workbook:
             cell.border = SECTION_BORDER if col >= 4 and col % 2 == 0 else BORDER
             cell.alignment = LEFT if col == 1 or (4 <= col <= 39 and col % 2 == 1) else CENTER
             if col in missing:
-                field = headers[col - 1] if col not in (40, 41) else ('Верхняя' if col == 40 else 'Нижняя') + ' граница ≥ 0,01%'
+                field = headers[col - 1] if col not in (40, 41) else f'{"Верхняя" if col == 40 else "Нижняя"} граница {first_threshold}'
                 cell.comment = Comment(f'Заполните значение по исходному разрезу: {field}.', 'Росатом Недра')
                 issues.append((number, field, cell.coordinate))
         ws.row_dimensions[row_idx].height = min(409, max(25, 15 * row_lines + 8))
 
     last_row = len(table.boreholes) + 1
-    for col in ('A', 'B', 'C'):
+    for col in ('A', 'B'):
         highlight_missing(ws, col, 2, last_row)
     for col in range(4, 44, 2):
         left, right = map(get_column_letter, (col, col + 1))
@@ -226,8 +229,8 @@ def build_workbook(table: TableData) -> Workbook:
     return wb
 
 
-def export_to_bytes(table: TableData) -> io.BytesIO:
+def export_to_bytes(table: TableData, *, ore_legend: OreLegend | None = None) -> io.BytesIO:
     buffer = io.BytesIO()
-    build_workbook(table).save(buffer)
+    build_workbook(table, ore_legend=ore_legend).save(buffer)
     buffer.seek(0)
     return buffer

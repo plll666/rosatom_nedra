@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Brand, Footer } from './Brand';
+import { Brand, Footer, RosatomMenu } from './Brand';
 import { Legend } from './Legend';
 import { SectionImage } from './SectionImage';
 import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
@@ -12,17 +12,28 @@ type Well = { number: string; mouth_elevation: number | null; water_elevation: n
   layers: Layer[]; uranium_001: Interval; uranium_below_001: Interval };
 type Table = { boreholes: Well[] };
 type WellField = 'number' | 'mouth' | 'water' | 'layerCount';
-type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table };
+type OreLegend = 'annex-10' | 'annex-66';
+type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table;
+  ore_legend: OreLegend | null; extracted_pages: number[] };
+type Extraction = { id: string; page: number; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  stage: string; started_at: string; logs: { text: string }[]; error: string | null;
+  passes: { source: string; labels: number; seconds: number }[] };
+type ReviewIssue = { index: number; field: string; message: string };
+const extractionStages: Record<string, string> = { queued: 'Ожидаем очередь…', raster: 'Готовим страницу…',
+  labels: 'Читаем номера и числовые подписи…', anchors: 'Сверяем устья, воду и забои…',
+  layers: 'Ищем границы слоёв и сопоставляем штриховку…', ore: 'Сверяем интервалы оруднения…', cancelling: 'Отменяем распознавание…' };
+const extractionStates = { queued: 'В очереди', running: 'В работе', done: 'Завершено', failed: 'Прервано', cancelled: 'Отменено' };
 const emptyInterval = () => ({ top: null, bottom: null });
 const number = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const meters = (value: number | null) => value === null ? '—' : number.format(value);
+const recognizing = 'Распознаём скважины и слои…';
 const hasBounds = (interval: Interval) => interval.top !== null || interval.bottom !== null;
-const needsReview = (well: Well) => well.mouth_elevation === null || well.water_elevation === null || !well.layers.length
+const needsReview = (well: Well) => well.mouth_elevation === null || !well.layers.length
   || well.layers.some(layer => layer.bottom_elevation === null || !layer.description.trim())
   || [well.uranium_001, well.uranium_below_001].some(interval => (interval.top === null) !== (interval.bottom === null));
 
 function Missing({ field }: { field: string }) {
-  return <span className="missing-value" aria-label={`Заполните: ${field}`} title={`Заполните: ${field}`}>Заполните</span>;
+  return <span className="missing-value" aria-label={`Уточните: ${field}`} title={`Уточните: ${field}`}>Уточнить</span>;
 }
 
 const paths = {
@@ -63,14 +74,26 @@ function App() {
   const [editing, setEditing] = useState<Well>();
   const [placement, setPlacement] = useState<LayerPlacement>();
   const [showLegend, setShowLegend] = useState(false);
+  const [autoLithology, setAutoLithology] = useState(true);
+  const [oreLegend, setOreLegend] = useState<OreLegend | ''>('');
   const [busy, setBusy] = useState('');
+  const [extraction, setExtraction] = useState<Extraction>();
+  const [cancelPending, setCancelPending] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<Extraction[]>([]);
+  const [historyError, setHistoryError] = useState('');
+  const [review, setReview] = useState<ReviewIssue[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const rows = project?.table.boreholes ?? [];
+  const thresholds: [string, string] = project?.ore_legend === 'annex-66'
+    ? ['метропроцент ≥ 0,075', 'метропроцент < 0,075'] : ['≥ 0,01%', '< 0,01%'];
+  const canExtract = project && !project.demo && !project.extracted_pages.includes(page);
   const hasMissing = rows.some(needsReview);
   const selected = rows[selection];
+  const selectedReview = review.filter(issue => issue.index === selection);
   const selectedGeometry = geometry?.wells.find(well => well.number === selected?.number);
   const waterDepth = selectedGeometry?.water && selectedGeometry.rms_m != null
     ? (selectedGeometry.water.y - selectedGeometry.mouth.y) * selectedGeometry.m_per_px : null;
@@ -78,6 +101,7 @@ function App() {
 
   function showProject(next: Project) {
     setProject(next); setPage(1); setZoom(next.demo ? 1.5 : 1); setSelection(0); setImageFailed(false); setPlacement(undefined);
+    setHistoryOpen(false); setHistory([]); setHistoryError(''); setReview([]);
   }
 
   useEffect(() => {
@@ -88,6 +112,25 @@ function App() {
       .then(setGeometry).catch(() => {});
     return () => controller.abort();
   }, [project, page, layerPointVersion]);
+
+  useEffect(() => {
+    setReview([]);
+    if (!project?.table.boreholes.length) return;
+    const controller = new AbortController();
+    request<{ issues: ReviewIssue[] }>(`/api/projects/${project.id}/review?page=${page}`, { signal: controller.signal })
+      .then(result => setReview(result.issues)).catch(() => {});
+    return () => controller.abort();
+  }, [project, page]);
+
+  const projectId = project?.id;
+  useEffect(() => {
+    if (!historyOpen || !projectId || extraction) return;
+    const controller = new AbortController();
+    setHistoryError('');
+    request<Extraction[]>(`/api/projects/${projectId}/extract`, { signal: controller.signal })
+      .then(setHistory).catch(problem => { if (!controller.signal.aborted) setHistoryError(problem.message); });
+    return () => controller.abort();
+  }, [historyOpen, projectId, extraction]);
 
   useEffect(() => {
     if (!highlighted) return;
@@ -117,12 +160,51 @@ function App() {
     finally { setBusy(''); }
   }
 
+  async function recognize(drawing: Project, sheet: number) {
+    const endpoint = `/api/projects/${drawing.id}/extract`;
+    const params = new URLSearchParams({ page: String(sheet), auto_lithology: String(autoLithology) });
+    const legend = drawing.extracted_pages.length ? drawing.ore_legend : oreLegend;
+    if (legend) params.set('ore_legend', legend);
+    try {
+      let job = await request<Extraction>(`${endpoint}?${params}`, { method: 'POST' });
+      setExtraction(job);
+      while (job.state === 'queued' || job.state === 'running') {
+        await new Promise(resolve => window.setTimeout(resolve, 650));
+        job = await request<Extraction>(`${endpoint}/${job.id}`);
+        setExtraction(job);
+      }
+      if (job.state === 'failed') throw new Error(job.error || 'Обработку не удалось завершить.');
+      if (job.state === 'cancelled') setNotice('Распознавание отменено. Можно ввести данные вручную или запустить заново.');
+      else {
+        setProject(await request<Project>(`/api/projects/${drawing.id}`)); setSelection(0);
+        setNotice(job.logs.map(log => log.text).join(' '));
+      }
+    } finally {
+      setExtraction(undefined); setCancelPending(false);
+    }
+  }
+
+  async function cancelRecognition() {
+    if (!project || !extraction) return;
+    setCancelPending(true);
+    try {
+      await request<Extraction>(`/api/projects/${project.id}/extract/${extraction.id}`, { method: 'DELETE' });
+    } catch (problem) {
+      setCancelPending(false);
+      setError(problem instanceof Error ? problem.message : 'Не удалось отменить распознавание.');
+    }
+  }
+
   function upload(file?: File) {
     if (!file || busy || placement || editing) return;
     void run('Загрузка файла…', async () => {
       const body = new FormData(); body.append('file', file);
-      showProject(await request<Project>('/api/projects', { method: 'POST', body }));
-      setNotice('Файл открыт. Запустите поиск скважин или заполните таблицу вручную.');
+      const drawing = await request<Project>('/api/projects', { method: 'POST', body });
+      showProject(drawing);
+      if (drawing.page_count === 1) {
+        setBusy(recognizing);
+        await recognize(drawing, 1);
+      } else setNotice('Выберите страницу разреза и нажмите «Распознать разрез».');
     });
   }
 
@@ -137,11 +219,7 @@ function App() {
 
   function process() {
     if (!project) return;
-    void run('Читаем подписи скважин…', async () => {
-      const result = await request<{ table: Table; logs: { text: string }[] }>(`/api/projects/${project.id}/process?page=${page}`, { method: 'POST' });
-      setProject({ ...project, table: result.table }); setSelection(0);
-      setNotice(result.logs.map(log => log.text).join(' '));
-    });
+    void run(recognizing, () => recognize(project, page));
   }
 
   function saveWell(well: Well | null, layerSources?: (number | null)[]) {
@@ -155,17 +233,18 @@ function App() {
     });
   }
 
-  function download() {
+  function download(sidecar = false) {
     if (!project) return;
-    void run('Готовим Excel…', async () => {
-      const endpoint = `/api/projects/${project.id}/export`;
-      const response = await fetch(endpoint, { method: 'POST' });
-      if (!response.ok) throw new Error('Не удалось подготовить Excel.');
+    void run(sidecar ? 'Готовим JSON…' : 'Готовим Excel…', async () => {
+      const endpoint = `/api/projects/${project.id}/${sidecar ? 'sidecar' : 'export'}`;
+      const response = await fetch(endpoint, { method: sidecar ? 'GET' : 'POST' });
+      if (!response.ok) throw new Error(sidecar ? 'Не удалось подготовить JSON.' : 'Не удалось подготовить Excel.');
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a'); link.href = url;
-      link.download = `${project.file_name.replace(/\.[^.]+$/, '')}.xlsx`;
+      link.download = `${project.file_name.replace(/\.[^.]+$/, '')}.${sidecar ? 'json' : 'xlsx'}`;
       document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);
-      setNotice(hasMissing ? 'Excel выгружен. Пропуски отмечены на листах Sheet1 и «Проверка».' : 'Таблица Excel выгружена.');
+      setNotice(sidecar ? 'Данные для проверки выгружены в JSON.' : hasMissing
+        ? 'Excel выгружен. Пропуски отмечены на листах Sheet1 и «Проверка».' : 'Таблица Excel выгружена.');
     });
   }
 
@@ -202,25 +281,37 @@ function App() {
     });
   }
 
-  const fileActions = <div className="actions">
-    <button className="primary" disabled={!!busy || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
-    <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
+  const fileActions = <div className="file-actions">
+    <div className="actions">
+      <button className="primary" disabled={!!busy || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
+      <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
+    </div>
+    <label className="auto-lithology"><input type="checkbox" checked={autoLithology} disabled={!!busy || !!editing || !!placement}
+      onChange={event => setAutoLithology(event.target.checked)} />Заполнять литологию по легендам 10 и 66</label>
+    <label className="auto-lithology">Легенда оруднения: <select title="Для нового файла или первой обработки текущего файла"
+      value={oreLegend} disabled={!!busy || !!editing || !!placement}
+      onChange={event => setOreLegend(event.target.value as OreLegend | '')}>
+      <option value="">Легенда неизвестна</option><option value="annex-10">Приложение 10</option><option value="annex-66">Приложение 66</option>
+    </select></label>
   </div>;
 
   return <>
     <header><div className="wrap header-row">
       <Brand />
+      <RosatomMenu />
     </div></header>
-    <main className="wrap">
+    <main className={`wrap${project ? '' : ' start-screen'}`}>
       <div className="document-bar">
         <div className="document-title"><h1>Геологические разрезы</h1></div>
         {project && fileActions}
         <input ref={fileInput} type="file" aria-label="Выбрать изображение" accept=".jpg,.jpeg,.png,.tif,.tiff,.bmp,.pdf" hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }} />
       </div>
-      {!project ? <section className="open-drawing" aria-label="Загрузка разреза" onDragOver={event => event.preventDefault()} onDrop={dropDrawing}>
-        <p>Выберите файл на компьютере или перетащите его сюда.</p>
+      {!project ? <section className="open-drawing" aria-labelledby="open-drawing-title" onDragOver={event => event.preventDefault()} onDrop={dropDrawing}>
+        <div className="open-drawing-icon" aria-hidden="true"><Icon name="image" /></div>
+        <h2 id="open-drawing-title">Откройте геологический разрез</h2>
+        <p>Выберите файл или перетащите его сюда, чтобы работать с чертежом и таблицей скважин рядом.</p>
         {fileActions}
-        <small>JPG, PNG, TIFF, BMP, PDF</small>
+        <small>JPG, PNG, TIFF, BMP, PDF · до 320 МиБ</small>
       </section> : <div className={`workspace${editing ? ' editing-workspace' : ''}`}>
         <section className="panel drawing" onDragOver={event => event.preventDefault()} onDrop={dropDrawing}>
           <div className="panel-head drawing-head"><Icon name="image" /><div className="drawing-title"><h2 title={project.file_name}>{project.file_name}</h2>
@@ -244,7 +335,7 @@ function App() {
           </div>}</div>
         </section>
         <section className="panel data-panel">
-          {editing ? <Editor well={editing} initialField={editField} isNew={editIndex === rows.length}
+           {editing ? <Editor well={editing} thresholds={thresholds} initialField={editField} isNew={editIndex === rows.length}
             otherNumbers={rows.filter((_, i) => i !== editIndex).map(row => row.number)}
             geometry={imageFailed ? null : geometry} onLocate={locate}
             busy={!!busy} error={error} refresh={conflict ? refreshEditedTable : undefined}
@@ -253,23 +344,28 @@ function App() {
             <button className="quiet" aria-label="Добавить скважину" title="Добавить скважину" onClick={() => edit(rows.length)} disabled={!!busy || !!placement}><Icon name="plus" />Добавить</button>
           </div>
           {rows.length ? <>
-            {hasMissing && <p className="table-warning">Заполните выделенные значения по чертежу.</p>}
+            {hasMissing && <p className="table-warning">Сверьте с чертежом поля «Уточнить».</p>}
+            {review.length > 0 && <p className="table-warning">Геологическая проверка: {review.length}. Выберите скважину, чтобы увидеть замечания.</p>}
             <div className="table-scroll"><table><thead><tr><th>Скважина</th><th>Устье, м</th><th>Вода, м</th><th>Слоёв</th></tr></thead><tbody>
               {rows.map((well, index) => <tr key={index} className={hoveredWell === well.number ? 'hovered-well' : selection === index ? 'selected' : ''} onClick={() => selectWell(index)}>
                 <th scope="row"><div className="well-cell-actions">
                   {editCell(index, 'number', 'номер', well.number)}
-                  {needsReview(well) && <span className="review-mark" aria-label="Есть пропуски" title="Есть пропуски">!</span>}
+                  {(needsReview(well) || review.some(issue => issue.index === index)) &&
+                    <span className="review-mark" aria-label="Есть замечания" title="Есть замечания">!</span>}
                   <button type="button" className="show-well" disabled={!!placement}
                     aria-label={`Показать скважину № ${well.number} на чертеже`} title="Показать на чертеже"><Icon name="fit" /></button>
                 </div>
                 </th>
                 <td>{editCell(index, 'mouth', 'отметку устья', well.mouth_elevation === null ? <Missing field="отметка устья" /> : meters(well.mouth_elevation))}</td>
-                <td>{editCell(index, 'water', 'отметку воды', well.water_elevation === null ? <Missing field="отметка уровня воды" /> : meters(well.water_elevation))}</td>
+                <td>{editCell(index, 'water', 'отметку воды', meters(well.water_elevation))}</td>
                 <td>{editCell(index, 'layerCount', 'количество слоёв', well.layers.length || <Missing field="данные о слоях" />)}</td>
               </tr>)}
             </tbody></table></div>
             {selected && <section className="layers" aria-label={`Скважина № ${selected.number}`}><div className="selected-head"><h3>Скважина № {selected.number}</h3><button className="quiet" disabled={!!busy || !!placement} onClick={() => edit(selection)}>Редактировать скважину</button></div>
-              <div className="layers-body">
+                <div className="layers-body">
+                  {selectedReview.length > 0 && <ul className="geology-review" aria-label="Геологическая проверка скважины">
+                    {selectedReview.map(issue => <li key={`${issue.field}:${issue.message}`}>{issue.message}</li>)}
+                  </ul>}
                 {selectedGeometry ? <>
                   <div className="anchor-links" aria-label="Показать якорь на чертеже">
                     <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locate({ point: selectedGeometry.mouth })}>Устье</button>
@@ -293,8 +389,9 @@ function App() {
                 {selected.layers.length ? <table><thead><tr><th>№</th><th>Подошва, м</th><th>Литология</th></tr></thead><tbody>{selected.layers.map((layer, index) => {
                   const position = geometry?.manual_layers?.[selected.number]?.find(item => item.index === index)
                     ?? selectedGeometry?.layers.find(item => item.index === index);
-                  const elevation = layer.bottom_elevation;
-                  const value = meters(elevation);
+                   const elevation = layer.bottom_elevation;
+                   const value = meters(elevation);
+                   const automatic = geometry?.lithology_suggestions?.[selected.number]?.some(item => item.index === index && item.automatically_filled);
                   return <tr key={index}><td>{index + 1}</td><td>{elevation === null ? <Missing field={`подошва слоя ${index + 1}`} /> : <>
                     {position && !imageFailed ? <button className="layer-link" disabled={!!placement} onClick={() => locate({ point: position })}
                       aria-label={`Показать подошву ${index + 1}: ${value} м`}>{value}</button> : value}
@@ -304,29 +401,51 @@ function App() {
                       {position ? 'Уточнить точку' : 'Указать на чертеже'}
                     </button>}
                   </>}</td>
-                    <td>{layer.description.trim() ? layer.description : <Missing field={`литология слоя ${index + 1}`} />}</td></tr>;
+                     <td>{layer.description.trim() ? <>{layer.description}{automatic && <small className="rock-source">По штриховке</small>}</>
+                       : <Missing field={`литология слоя ${index + 1}`} />}</td></tr>;
                  })}</tbody></table> : <p className="missing-text">Добавьте слой и заполните отметку подошвы и литологию.</p>}
-                 <div className="intervals">{([['≥ 0,01%', selected.uranium_001], ['< 0,01%', selected.uranium_below_001]] as const).map(([label, interval]) => <div key={label}>
+                  <div className="intervals">{([[thresholds[0], selected.uranium_001], [thresholds[1], selected.uranium_below_001]] as const).map(([label, interval]) => <div key={label}>
                    Оруднение {label}: {!hasBounds(interval) ? <b>—</b> : <b>
                      {interval.top === null ? <Missing field={`верхняя граница оруднения ${label}`} /> : meters(interval.top)}
                      {' — '}{interval.bottom === null ? <Missing field={`нижняя граница оруднения ${label}`} /> : meters(interval.bottom)} м от устья
                    </b>}
                  </div>)}</div>
                </div></section>}
-          </> : <div className="empty table-empty"><strong>Таблица пока пуста</strong><p>Можно найти подписи на листе или добавить скважину вручную.</p>
-            {!project.demo && <button className="primary" disabled={!!busy || imageFailed} onClick={process}><Icon name="scan" />Найти скважины</button>}</div>}
-          <div className="panel-foot data-foot"><span>Отметки в метрах</span><button className="export" onClick={download} disabled={!rows.length || !!busy}><Icon name="download" />Скачать XLSX</button></div>
+           </> : <div className="empty table-empty"><strong>{busy || 'Таблица пока пуста'}</strong><p>{busy === recognizing
+             ? 'После обработки проверьте предложенные отметки по чертежу.'
+             : 'Запустите поиск скважин и слоёв на этой странице или добавьте скважину вручную.'}</p>
+              {canExtract && <button className="primary" disabled={!!busy || imageFailed} onClick={process}><Icon name="scan" />Распознать разрез</button>}</div>}
+           <div className="panel-foot data-foot"><span>Отметки в метрах</span>
+             {rows.length > 0 && canExtract && <button className="quiet" disabled={!!busy || imageFailed || !!placement} onClick={process}>Распознать страницу</button>}
+             <button className="quiet" onClick={() => download(true)} disabled={!rows.length || !!busy} aria-label="Скачать JSON для проверки">JSON</button>
+             <button className="export" onClick={() => download()} disabled={!rows.length || !!busy}><Icon name="download" />Скачать XLSX</button></div>
           </>}
         </section>
        </div>}
-      <div className={error && !editing ? 'status error' : 'status'} role="status">{busy || (!editing && error) || notice}</div>
+      <div className="status-row">
+        <div className={error && !editing ? 'status error' : 'status'} role="status">
+          {cancelPending ? extractionStages.cancelling : extraction ? extractionStages[extraction.stage] || busy : busy || (!editing && error) || notice}
+        </div>
+        {extraction && <button className="quiet" disabled={cancelPending} onClick={cancelRecognition}>Отменить</button>}
+        {project && !project.demo && <button className="quiet" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}>История OCR</button>}
+      </div>
+      {historyOpen && <section className="extraction-history" aria-label="История распознавания">
+        {historyError ? <p>{historyError}</p> : history.length === 0 ? <p>Завершённых записей пока нет.</p> : <ol>
+          {history.map(item => <li key={item.id}>
+            <time dateTime={item.started_at}>{new Date(item.started_at).toLocaleString('ru-RU')}</time>{' · '}
+            Стр. {item.page} · {extractionStates[item.state]}
+            {(item.error || item.logs.length > 0) && <small>{item.error || item.logs.map(log => log.text).join(' ')}</small>}
+            {item.passes.length > 0 && <small>Проходов OCR: {item.passes.length}; {item.passes.reduce((sum, pass) => sum + pass.seconds, 0).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} с.</small>}
+          </li>)}
+        </ol>}
+      </section>}
     </main>
     <Footer />
     {showLegend && <Legend close={() => setShowLegend(false)} />}
   </>;
 }
 
-function Editor({ well, initialField, isNew, otherNumbers, geometry, onLocate, busy, error, refresh, close, save, remove }: { well: Well; initialField: WellField; isNew: boolean; otherNumbers: string[]; busy: boolean;
+function Editor({ well, thresholds, initialField, isNew, otherNumbers, geometry, onLocate, busy, error, refresh, close, save, remove }: { well: Well; thresholds: [string, string]; initialField: WellField; isNew: boolean; otherNumbers: string[]; busy: boolean;
   geometry: Geometry | null; onLocate: (target: FocusTarget) => void;
   error: string; refresh?: () => void; close: () => void; save: (well: Well, layerSources: (number | null)[]) => void; remove: () => void }) {
   const form = useRef<HTMLFormElement>(null);
@@ -339,6 +458,7 @@ function Editor({ well, initialField, isNew, otherNumbers, geometry, onLocate, b
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const position = geometry?.wells.find(item => item.number === well.number);
   const manualLayers = geometry?.manual_layers?.[well.number];
+  const lithologySuggestions = geometry?.lithology_suggestions?.[well.number];
   useEffect(() => {
     const field = form.current?.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${initialField}"]`);
     if (window.matchMedia('(max-width: 620px)').matches) {
@@ -395,8 +515,8 @@ function Editor({ well, initialField, isNew, otherNumbers, geometry, onLocate, b
       (event.currentTarget.elements.namedItem(first) as HTMLInputElement | null)?.focus();
       return;
     }
-    const removedIntervals = ([['≥ 0,01%', 'uranium_001'], ['< 0,01%', 'uranium_below_001']] as const)
-      .filter(([, key]) => hasBounds(well[key]) && !hasBounds(next[key])).map(([label]) => label);
+    const removedIntervals = (['uranium_001', 'uranium_below_001'] as const)
+      .flatMap((key, i) => hasBounds(well[key]) && !hasBounds(next[key]) ? [thresholds[i]] : []);
     if (removedIntervals.length && !window.confirm(`Заполните границы или подтвердите удаление интервала: ${removedIntervals.join('; ')}.`)) return;
     const removedLayers = well.layers.flatMap((_, index) => layerIds.includes(index) ? [] : [index + 1]);
     if (removedLayers.length && !window.confirm(`Удалить слои из исходной таблицы (№ ${removedLayers.join(', ')}) и сохранить изменения?`)) return;
@@ -433,7 +553,7 @@ function Editor({ well, initialField, isNew, otherNumbers, geometry, onLocate, b
         ['Вода по сохранённой отметке', position.water_table_point]] as const).map(([label, point]) => point &&
         <button key={label} type="button" className="layer-link" onClick={() => onLocate({ point })}>{label}</button>)}
     </div>}
-    <div className="form-body" ref={body}><div className="form-grid">{field('Номер скважины', 'number', well.number, { text: true, required: true })}{field('Устье, м', 'mouth', well.mouth_elevation, { required: true })}{field('Вода, м', 'water', well.water_elevation)}</div>
+    <div className="form-body" ref={body}><div className="form-grid">{field('Номер скважины', 'number', well.number, { text: true, required: true })}{field('Устье, м', 'mouth', well.mouth_elevation, { required: true })}{field('Вода, м', 'water', well.water_elevation, { expected: false })}</div>
       <p className="editor-hint">Номер и отметка устья обязательны. Отметку воды можно оставить пустой, если её нет на листе.</p>
       <h3>Литология</h3>
       <div className="table-tools layer-count-tools">
@@ -446,6 +566,11 @@ function Editor({ well, initialField, isNew, otherNumbers, geometry, onLocate, b
       {!count && <p className="missing-text">Добавьте слой и заполните оба поля.</p>}
       {layerIds.map((id, i) => {
         const point = manualLayers?.find(item => item.index === id) ?? position?.layers.find(item => item.index === id);
+        const upperId = layerIds[i - 1];
+        const upperUnchanged = i === 0 ? id === 0 && current('mouth', well.mouth_elevation) === initial(well.mouth_elevation)
+          : upperId === id - 1 && current(`height${upperId}`, well.layers[upperId]?.bottom_elevation) === initial(well.layers[upperId]?.bottom_elevation);
+        const suggestions = upperUnchanged && current(`height${id}`, well.layers[id]?.bottom_elevation) === initial(well.layers[id]?.bottom_elevation)
+          ? lithologySuggestions?.find(item => item.index === id)?.names : undefined;
         return <div className="editor-layer" key={id}>
           <div className="form-grid layer-form">
             <div>{field(`Подошва слоя ${i + 1}, м`, `height${id}`, well.layers[id]?.bottom_elevation, { required: true })}
@@ -454,11 +579,17 @@ function Editor({ well, initialField, isNew, otherNumbers, geometry, onLocate, b
             </div>
             {field(`Описание слоя ${i + 1}`, `rock${id}`, well.layers[id]?.description, { text: true, required: true })}
           </div>
+          {!!suggestions?.length && <div className="layer-suggestions">
+            <small>Варианты по штриховке — сверьте с разрезом</small>
+            {suggestions.map(name => <button key={name} type="button" disabled={busy} onClick={() => {
+              setInputs(inputs => ({ ...inputs, [`rock${id}`]: name })); setFieldErrors({});
+            }}>{name}</button>)}
+          </div>}
           <button type="button" className="remove-layer" disabled={busy} aria-label={`Удалить слой ${i + 1}`}
             onClick={() => { setFieldErrors({}); setLayerIds(layerIds.filter(layerId => layerId !== id)); }}>Удалить слой</button>
         </div>;
       })}
-      <h3>Интервалы оруднения, м от устья</h3><div className="form-grid interval-form">{intervalFields('≥ 0,01%', 'top', 'bottom', well.uranium_001)}{intervalFields('< 0,01%', 'lowTop', 'lowBottom', well.uranium_below_001)}</div>
+      <h3>Интервалы оруднения, м от устья</h3><div className="form-grid interval-form">{intervalFields(thresholds[0], 'top', 'bottom', well.uranium_001)}{intervalFields(thresholds[1], 'lowTop', 'lowBottom', well.uranium_below_001)}</div>
       {Object.keys(fieldErrors).length > 0 && <p className="missing-text" role="alert">Таблица не сохранена. Исправьте выделенные поля.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {refresh && <button type="button" onClick={refresh}>Обновить таблицу</button>}</div>

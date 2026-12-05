@@ -37,6 +37,12 @@ class LayerPosition(Point):
     index: int
 
 
+class LithologySuggestion(BaseModel):
+    index: int
+    names: list[str]
+    automatically_filled: bool = False
+
+
 class WellGeometry(BaseModel):
     number: str
     mouth: Point
@@ -56,6 +62,7 @@ class PageGeometry(BaseModel):
     height: int
     wells: list[WellGeometry]
     manual_layers: dict[str, list[LayerPosition]] = Field(default_factory=dict)
+    lithology_suggestions: dict[str, list[LithologySuggestion]] = Field(default_factory=dict)
     source: Literal['ocr', 'manual'] = 'manual'
 
 

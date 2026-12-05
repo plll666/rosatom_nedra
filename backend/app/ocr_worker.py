@@ -3,7 +3,10 @@
 import re
 import sys
 import json
+import os
 from dataclasses import asdict, replace
+from pathlib import Path
+from time import perf_counter
 from typing import NamedTuple
 
 import cv2
@@ -11,9 +14,11 @@ import numpy as np
 from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
-from .anchors import Label, detect_anchors, horizontal_runs
+from .anchors import Label, detect_anchors, horizontal_runs, water_depth_fits
 from .evaluation.annotation import Anchor
-from .models import Borehole, TableData
+from .layers import RockTemplates, horizontal_grid_rows, suggest_layers
+from .models import Borehole, Layer, TableData
+from .ore import extract_ore
 
 
 class WellMatch(NamedTuple):
@@ -21,6 +26,11 @@ class WellMatch(NamedTuple):
     number: Label
     elevation: Label
     water: Label | None
+
+
+def report_progress(stage: str) -> None:
+    if filename := os.environ.get('SECTION_OCR_PROGRESS'):
+        Path(filename).write_text(stage, encoding='ascii')
 
 
 def read_labels(image: np.ndarray, ocr: RapidOCR) -> list[Label]:
@@ -43,17 +53,32 @@ def read_labels(image: np.ndarray, ocr: RapidOCR) -> list[Label]:
     return sorted(labels, key=lambda label: label.top)
 
 
-def retry_depth_labels(image: np.ndarray, ocr: RapidOCR, mouth: Anchor, unit: int) -> list[Label]:
+def record_pass(passes: list[dict], source: str, image: np.ndarray, ocr: RapidOCR) -> list[Label]:
+    started = perf_counter()
+    labels = read_labels(image, ocr)
+    passes.append({'source': source, 'labels': len(labels), 'seconds': round(perf_counter() - started, 3)})
+    return labels
+
+
+def retry_depth_labels(image: np.ndarray, ocr: RapidOCR, mouth: Anchor, unit: int,
+                       passes: list[dict]) -> tuple[list[Label], str]:
     x, y = round(mouth.x), round(mouth.y)
     left, right = max(0, x - 2 * unit), x + 2 * unit + 1
     top, bottom = y + 4 * unit, y + 79 * unit
     crop = image[top:bottom, left:right]
-    if crop.shape[0] < unit:
-        return []
-    return [replace(label, left=label.left + left, right=label.right + left,
-                    top=label.top + top, bottom=label.bottom + top)
-            for label in read_labels(crop, ocr)
-            if not label.blue and re.fullmatch(r'\d{1,3}\.\d{1,2}', label.text)]
+    if crop.shape[0] < unit or not crop.shape[1]:
+        return [], 'depth_crop'
+
+    def candidates(reads: list[Label]) -> list[Label]:
+        return [replace(label, left=label.left + left, right=label.right + left,
+                        top=label.top + top, bottom=label.bottom + top)
+                for label in reads if not label.blue and re.fullmatch(r'\d{1,3}\.\d{1,2}', label.text)]
+
+    recovered = candidates(record_pass(passes, 'depth_crop', crop, ocr))
+    if recovered:
+        return recovered, 'depth_crop'
+    contrast = cv2.createCLAHE(clipLimit=2).apply(cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY))
+    return candidates(record_pass(passes, 'depth_contrast', cv2.cvtColor(contrast, cv2.COLOR_GRAY2RGB), ocr)), 'depth_contrast'
 
 
 def water_arrow(mask: np.ndarray, label: Label, unit: int, axis_x: float) -> int | None:
@@ -82,7 +107,7 @@ def water_arrow(mask: np.ndarray, label: Label, unit: int, axis_x: float) -> int
 
 
 def retry_water_label(image: np.ndarray, ocr: RapidOCR, mouth: Anchor, bottom: Anchor,
-                      unit: int, original: Label | None) -> tuple[Label, Anchor, str] | None:
+                      unit: int, original: Label | None, passes: list[dict]) -> tuple[Label, Anchor, str] | None:
     x, y = round(mouth.x), round(mouth.y)
     left, top = max(0, x - 5 * unit), max(0, y - round(1.25 * unit))
     crop = image[top:y + 4 * unit, left:x + 2 * unit].astype(np.int16)
@@ -94,7 +119,7 @@ def retry_water_label(image: np.ndarray, ocr: RapidOCR, mouth: Anchor, bottom: A
 
     def locate(label: Label) -> Anchor | None:
         tip = water_arrow(mask, label, unit, mouth.x - left)
-        if tip is None or not mouth.y < tip + top < bottom.y:
+        if tip is None or not water_depth_fits(mouth, bottom, tip + top, float(label.text)):
             return None
         slope = (bottom.x - mouth.x) / (bottom.y - mouth.y)
         return Anchor(x=mouth.x + (tip + top - mouth.y) * slope, y=tip + top, text=label.text)
@@ -106,18 +131,21 @@ def retry_water_label(image: np.ndarray, ocr: RapidOCR, mouth: Anchor, bottom: A
             return original, position, 'full_page'
 
     clean = np.where(mask, 255 - delta.clip(0, 120) * 255 // 120, 255).astype(np.uint8)
-    enlarged = cv2.resize(clean, None, fx=2, fy=2)
-    candidates = []
-    for read in read_labels(cv2.cvtColor(enlarged, cv2.COLOR_GRAY2RGB), ocr):
-        if not re.fullmatch(r'\d{1,3}\.\d{1,2}', read.text):
-            continue
-        label = replace(read, left=read.left // 2, right=(read.right + 1) // 2,
-                        top=read.top // 2, bottom=(read.bottom + 1) // 2, blue=True)
-        anchor = locate(label)
-        if anchor is not None:
-            candidates.append((replace(label, left=label.left + left, right=label.right + left,
-                                       top=label.top + top, bottom=label.bottom + top), anchor, 'water_crop'))
-    return candidates[0] if len(candidates) == 1 else None
+    for source, crop_image in (('water_crop', clean), ('water_binary', np.where(mask, 0, 255).astype(np.uint8))):
+        enlarged = cv2.resize(crop_image, None, fx=2, fy=2)
+        candidates = []
+        for read in record_pass(passes, source, cv2.cvtColor(enlarged, cv2.COLOR_GRAY2RGB), ocr):
+            if not re.fullmatch(r'\d{1,3}(?:\.\d{1,2})?', read.text):
+                continue
+            label = replace(read, left=read.left // 2, right=(read.right + 1) // 2,
+                            top=read.top // 2, bottom=(read.bottom + 1) // 2, blue=True)
+            anchor = locate(label)
+            if anchor is not None:
+                candidates.append((replace(label, left=label.left + left, right=label.right + left,
+                                           top=label.top + top, bottom=label.bottom + top), anchor, source))
+        if candidates:
+            return candidates[0] if len(candidates) == 1 else None
+    return None
 
 
 def find_wells(labels: list[Label]) -> list[WellMatch]:
@@ -136,8 +164,7 @@ def find_wells(labels: list[Label]) -> list[WellMatch]:
         water_labels = [depth for depth in depths if abs(depth.x - label.x) <= 4 * label.height
                         and 0 <= depth.top - elevation.top <= 35 * label.height]
         depth = min(water_labels, key=lambda item: abs(item.x - label.x), default=None)
-        water = round(mouth - float(depth.text), 2) if depth else None
-        wells[label.text] = WellMatch(Borehole(number=label.text, mouth_elevation=mouth, water_elevation=water),
+        wells[label.text] = WellMatch(Borehole(number=label.text, mouth_elevation=mouth),
                                       label, elevation, depth)
     return sorted(wells.values(), key=lambda match: match.elevation.x)
 
@@ -152,21 +179,31 @@ if __name__ == "__main__":
         width, height = drawing.size
         image = np.asarray(drawing.convert("RGB"))
     ocr = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, max_side_len=5200)
-    labels = read_labels(image, ocr)
+    passes = []
+    full_page_source = 'full_page'
+    labels = record_pass(passes, full_page_source, image, ocr)
     matches = find_wells(labels)
+    if not matches:
+        contrast = cv2.createCLAHE(clipLimit=2).apply(cv2.cvtColor(image, cv2.COLOR_RGB2LAB)[:, :, 0])
+        backup = record_pass(passes, 'full_page_contrast', cv2.cvtColor(contrast, cv2.COLOR_GRAY2RGB), ocr)
+        matches = find_wells(backup)
+        if matches:
+            labels = backup
+            full_page_source = 'full_page_contrast'
     data = TableData(boreholes=[match.well for match in matches])
     if '--evidence' in sys.argv[2:]:
-        evidence = [label_evidence(label) for label in labels]
-        well_labels = {match.well.number: {'number': label_evidence(match.number),
-                                          'mouth_elevation': label_evidence(match.elevation),
-                                          'water_depth': label_evidence(match.water) if match.water else None}
+        report_progress('anchors')
+        evidence = [{**label_evidence(label), 'source': full_page_source} for label in labels]
+        well_labels = {match.well.number: {'number': {**label_evidence(match.number), 'source': full_page_source},
+                                          'mouth_elevation': {**label_evidence(match.elevation), 'source': full_page_source},
+                                          'water_depth': None}
                        for match in matches}
         try:
             anchor_matches = [(match.well, match.elevation, match.water) for match in matches]
 
             def retry(mouth: Anchor, unit: int) -> list[Label]:
-                recovered = retry_depth_labels(image, ocr, mouth, unit)
-                evidence.extend({**label_evidence(label), 'source': 'depth_crop'} for label in recovered)
+                recovered, source = retry_depth_labels(image, ocr, mouth, unit, passes)
+                evidence.extend({**label_evidence(label), 'source': source} for label in recovered)
                 return recovered
 
             geometry = detect_anchors(image, anchor_matches, labels, retry)
@@ -176,19 +213,61 @@ if __name__ == "__main__":
         by_number = {well.number: well for well in geometry}
         for match in matches:
             well = by_number.get(match.well.number)
-            if well is None or well.water is not None:
+            if well is None:
                 continue
-            recovered = retry_water_label(image, ocr, well.mouth, well.bottom, match.elevation.height, match.water)
-            if recovered is None:
-                continue
-            label, well.water, label_source = recovered
+            if well.water is not None:
+                label, label_source = match.water, 'full_page'
+            else:
+                recovered = retry_water_label(image, ocr, well.mouth, well.bottom, match.elevation.height, match.water, passes)
+                if recovered is None:
+                    continue
+                label, well.water, label_source = recovered
             match.well.water_elevation = round(match.well.mouth_elevation - float(label.text), 2)
-            if label_source == 'water_crop':
-                source = {**label_evidence(label), 'source': label_source}
-                well_labels[well.number]['water_depth'] = source
+            source = {**label_evidence(label), 'source': label_source}
+            well_labels[well.number]['water_depth'] = source
+            if label_source != 'full_page':
                 evidence.append(source)
         anchors = [well.model_dump() for well in geometry]
+        layer_proposals = {}
+        layer_error = False
+        if geometry and '--layers' in sys.argv[2:]:
+            report_progress('layers')
+            try:
+                templates = RockTemplates()
+                axes = [well.mouth.x for well in geometry if well.mouth is not None]
+                grid_rows = horizontal_grid_rows(image, min(axes), max(axes))
+            except (OSError, ValueError, cv2.error) as error:
+                layer_error = True
+                print(f'Layer detection failed: {error}', file=sys.stderr)
+            else:
+                for match in matches:
+                    well = by_number.get(match.well.number)
+                    if well is None:
+                        continue
+                    try:
+                        proposals = suggest_layers(image, match.well, well, match.elevation.height, templates, grid_rows)
+                        if '--no-auto-lithology' in sys.argv[2:]:
+                            for item in proposals:
+                                item['description'] = ''
+                        layers = [Layer(bottom_elevation=item['elevation'], description=item['description'])
+                                  for item in proposals]
+                    except (ValueError, cv2.error) as error:
+                        layer_error = True
+                        print(f'Layer detection failed for {well.number}: {error}', file=sys.stderr)
+                        continue
+                    if proposals:
+                        match.well.layers = layers
+                        layer_proposals[well.number] = proposals
+        ore_legend = ('annex-10' if '--ore=annex-10' in sys.argv[2:] else
+                      'annex-66' if '--ore=annex-66' in sys.argv[2:] else None)
+        ore_proposals = {}
+        if geometry and ('--layers' in sys.argv[2:] or ore_legend):
+            report_progress('ore')
+            ore_proposals = extract_ore(image, labels, data, geometry,
+                                        {match.well.number: match.elevation.height for match in matches}, ore_legend)
         print(json.dumps({'table': data.model_dump(), 'width': width, 'height': height, 'labels': evidence,
-                          'well_labels': well_labels, 'anchors': anchors}))
+                          'well_labels': well_labels, 'anchors': anchors, 'layer_proposals': layer_proposals,
+                          'layer_error': layer_error, 'passes': passes,
+                          'ore_legend': ore_legend, 'ore_proposals': ore_proposals}))
     else:
         print(data.model_dump_json())

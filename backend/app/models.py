@@ -1,9 +1,11 @@
 """Pydantic-модели таблицы извлечённых данных (формат «Разрез_1.xlsx»)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+OreLegend = Literal['annex-10', 'annex-66']
 
 
 class UraniumInterval(BaseModel):
@@ -61,4 +63,6 @@ class ProjectInfo(BaseModel):
     image_url: str
     page_count: int = 1
     demo: bool = False
+    ore_legend: OreLegend | None = None
+    extracted_pages: list[int] = Field(default_factory=list)
     table: TableData = Field(default_factory=TableData)
