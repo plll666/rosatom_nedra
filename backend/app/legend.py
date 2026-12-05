@@ -1,7 +1,7 @@
-"""Единый каталог графических обозначений из приложений 10 и 66.
+"""Единый каталог графических обозначений из приложений 10, 66 и 23.
 
-Координаты заданы в системе квадратной страницы 1400 × 1400, от левого
-верхнего угла. Образец может содержать несколько пронумерованных вариантов.
+Координаты отсчитываются от левого верхнего угла растра легенды.
+Приложения 10 и 66 размечены при ширине 1400, приложение 23 — при ширине 2000.
 """
 
 SOURCES = {
@@ -9,7 +9,11 @@ SOURCES = {
                  'crop': [20, 22, 1290, 980]},
     'annex-66': {'file': 'папка 2.pdf', 'page': 24, 'title': 'Приложение 66',
                  'crop': [20, 430, 1290, 1370]},
+    'annex-23': {'file': 'Папка 3.pdf', 'page': 1, 'title': 'Приложение 23',
+                 'crop': [54, 40, 1970, 1108]},
 }
+
+TEMPLATE_SOURCES = ('annex-10', 'annex-66')
 
 # Код, название, положение образца в приложении 10 / 66.
 # Для пород положение — верхняя строка прямоугольника в соответствующей колонке.
@@ -61,6 +65,42 @@ DEMO_ALIASES = {
     'mixed-sand': ['Пески разнозернистые слабосвязанные'],
 }
 
+# Только однозначные соответствия; отличающиеся составы — самостоятельные позиции.
+ANNEX_23_ROCKS = {
+    'dense-basalt': (63, 91, 83, 122),
+    'vesicular-basalt': (102, 91, 122, 122),
+    'clay': (62, 332, 122, 363),
+    'silt': (62, 369, 122, 400),
+    'clayey-sand': (62, 512, 122, 543),
+    'pebbles': (62, 624, 122, 655),
+    'metasandstone': (687, 312, 747, 344),
+    'schist': (686, 351, 747, 383),
+    'biotite-granite': (686, 430, 746, 462),
+    'diorite': (686, 517, 716, 547),
+    'granodiorite': (716, 517, 746, 547),
+    'basement-weathering': (686, 594, 746, 626),
+}
+
+ANNEX_23_DISTINCT_ROCKS = [
+    ('basaltic-tuff-breccia', 'Туфобрекчии, шлаки базальтового состава; грубообломочные отложения', (62, 135, 122, 166)),
+    ('blocky-rubble', 'Глыбово-щебнистые отложения с песчано-алевритовым заполнителем', (62, 178, 122, 209)),
+    ('ashy-grus-sand', 'Песчано-дресвянистые отложения с примесью пеплового материала', (62, 218, 122, 250)),
+    ('clayey-ash-tuff', 'Глинисто-пепловые отложения, пепловые туфы', (62, 257, 122, 287)),
+    ('mixed-tuff-sandstone', 'Туфопесчаники разнозернистые', (62, 296, 122, 327)),
+    ('sandy-loam', 'Супеси', (62, 405, 122, 436)),
+    ('mixed-weakly-bound-sands', 'Пески, песчаники разнозернистые слабосвязанные', (62, 441, 122, 471)),
+    ('clayey-grus', 'Глинисто-дресвянистые отложения', (62, 477, 122, 508)),
+    ('clayey-sandy-grus', 'Глинисто-песчано-дресвянистые отложения (хлидолиты)', (62, 550, 122, 581)),
+    ('sandy-grus-with-pebbles', 'Песчано-дресвянистые отложения с примесью щебня и мелкой слабоокатанной гальки', (62, 585, 122, 616)),
+    ('sorted-lithified-sandstone', 'Песчаники отсортированные литифицированные', (686, 84, 747, 115)),
+    ('basement-siltstone', 'Алевролиты', (686, 132, 747, 163)),
+    ('mudstone', 'Аргиллиты', (686, 180, 747, 211)),
+    ('gravelly-conglomerate', 'Конгломераты мелкогалечные гравелистые', (686, 229, 747, 261)),
+    ('coarse-conglomerate', 'Конгломераты крупногалечные, валунно-галечные', (686, 274, 747, 305)),
+    ('biotite-gneiss', 'Гнейсы биотитовые, биотит-амфиболовые, амфиболиты', (686, 391, 747, 423)),
+    ('porphyritic-leucocratic-granite', 'Граниты лейкократовые, в основном крупнозернистые, часто порфировидные, преимущественно роговообманковые', (686, 474, 747, 506)),
+]
+
 
 def sample(box, **details):
     return {'bbox': list(box), **details}
@@ -71,7 +111,7 @@ def lithologies():
                           (BASEMENT, ((479, 529), (459, 507)))):
         for code, name, *tops in rows:
             variants = {}
-            for (source, (left, right), top) in zip(SOURCES, columns, tops):
+            for (source, (left, right), top) in zip(TEMPLATE_SOURCES, columns, tops):
                 if top is None:
                     continue
                 details = {}
@@ -80,13 +120,19 @@ def lithologies():
                 if source == 'annex-66' and code == 'vesicular-basalt':
                     details['variant'] = '1'
                 variants[source] = sample((left, top - 1, right, top + 23), **details)
+            if code in ANNEX_23_ROCKS:
+                variants['annex-23'] = sample(ANNEX_23_ROCKS[code])
             yield {'id': code, 'group': 'lithology', 'title': name, 'samples': variants,
                    'aliases': DEMO_ALIASES.get(code, [])}
+    for code, name, box in ANNEX_23_DISTINCT_ROCKS:
+        yield {'id': code, 'group': 'lithology', 'title': name,
+               'samples': {'annex-23': sample(box)}, 'aliases': []}
 
 
-def symbol(code, group, title, annex_10=None, annex_66=None):
+def symbol(code, group, title, annex_10=None, annex_66=None, *, annex_23=None):
     return {'id': code, 'group': group, 'title': title,
-            'samples': {key: value for key, value in zip(SOURCES, (annex_10, annex_66)) if value}}
+            'samples': {key: value for key, value in zip(('annex-10', 'annex-66', 'annex-23'),
+                                                        (annex_10, annex_66, annex_23)) if value}}
 
 
 SYMBOLS = [*lithologies(),
@@ -95,13 +141,17 @@ SYMBOLS = [*lithologies(),
                            note='Самостоятельный вариант приложения 66; не отождествлён с классом плотных базальтов.')),
     symbol('well', 'well', 'Проекция скважины: номер, отметка устья, треугольник устья, риска забоя, глубина от устья',
            sample((878, 128, 915, 184), note='Калибровка: центр основания треугольника и нижняя риска забоя.'),
-           sample((886, 582, 923, 638), note='На профиле приложения 59 треугольник обращён вершиной вниз: устье в точке пересечения вершины с рельефом.')),
+           sample((886, 582, 923, 638), note='На профиле приложения 59 треугольник обращён вершиной вниз: устье в точке пересечения вершины с рельефом.'),
+           annex_23=sample((1357, 319, 1405, 390))),
     symbol('groundwater', 'well', 'Подземные воды: синяя стрелка и числовая подпись',
-           sample((880, 201, 909, 223)), sample((887, 655, 915, 678))),
+           sample((880, 201, 909, 223)), sample((887, 655, 915, 678)),
+           annex_23=sample((1358, 673, 1407, 705))),
     symbol('confirmed-contact', 'contact', 'Установленный контакт пород: сплошная линия',
-           sample((865, 90, 916, 104), variant='1'), sample((873, 540, 923, 554), variant='1')),
+           sample((865, 90, 916, 104), variant='1'), sample((873, 540, 923, 554), variant='1'),
+           annex_23=sample((687, 633, 748, 648), variant='1')),
     symbol('inferred-contact', 'contact', 'Предполагаемый контакт пород: пунктир или штриховая линия',
-           sample((865, 102, 916, 117), variant='2'), sample((873, 552, 923, 568), variant='2')),
+           sample((865, 102, 916, 117), variant='2'), sample((873, 552, 923, 568), variant='2'),
+           annex_23=sample((687, 648, 748, 663), variant='2')),
     symbol('ore-red', 'ore', 'Красный контур оруднения (а)',
            sample((872, 291, 924, 308), cutoff_category='at_least_001',
                   note='Бортовое содержание урана от 0,01% и более.'),

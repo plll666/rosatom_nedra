@@ -8,7 +8,7 @@ from PIL import Image
 
 from .evaluation.annotation import AnnotatedWell
 from .geometry import WellAxis
-from .legend import SOURCES, lithologies
+from .legend import SOURCES, TEMPLATE_SOURCES, lithologies
 from .models import Borehole
 
 
@@ -189,13 +189,13 @@ class RockTemplates:
             return
         folder = Path(__file__).with_name('legend_images')
         images = {}
-        for name in SOURCES:
+        for name in TEMPLATE_SOURCES:
             with Image.open(folder / f'{name}.png') as image:
                 images[name] = np.asarray(image.convert('RGB'))
         self.samples = []
         for rock in lithologies():
             for source, sample in rock['samples'].items():
-                if 'variant' in sample:
+                if source not in images or 'variant' in sample:
                     continue  # Пронумерованные образцы не разделены на чистые фрагменты.
                 left, top, right, bottom = sample['bbox']
                 x, y, *_ = SOURCES[source]['crop']

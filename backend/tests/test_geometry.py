@@ -11,12 +11,20 @@ from backend.app.evaluation.annotation import Anchor, Annotation, Point
 from backend.app.evaluation.geometry import SheetDatum, VerticalHorizons, check_geometry, check_sheet_datum, summarize_geometry
 from backend.app.export_xlsx import read_workbook
 from backend.app.geometry import WellAxis, calibrate
-from backend.app.main import WellEdit, edit_well
-from backend.app.models import Borehole, Layer, ProjectInfo, TableData
-from backend.app.ocr_worker import water_arrow
+from backend.app.main import WellEdit, edit_well, get_project
+from backend.app.models import Borehole, Layer, ProjectState, TableData
+from backend.app.ocr_worker import find_wells, water_arrow
 
 
 class GeometryTest(unittest.TestCase):
+    def test_neighboring_well_numbers_cannot_share_one_mouth_label(self):
+        labels = [Label('101', 10, 10, 30, 30, False, .99),
+                  Label('102', 35, 10, 55, 30, False, .99),
+                  Label('23.5', 20, 32, 45, 49, False, .99),
+                  Label('20.5', 37, 53, 59, 67, False, .99)]
+        rows = {match.well.number: match.well.mouth_elevation for match in find_wells(labels)}
+        self.assertEqual(rows, {'101': 23.5, '102': 20.5})
+
     def test_water_arrow_requires_taper_below_the_label(self):
         mask = np.zeros((100, 120), dtype=bool)
         label = Label('8.4', 35, 25, 63, 51, True, .99)
@@ -33,8 +41,8 @@ class GeometryTest(unittest.TestCase):
             Layer(bottom_elevation=95, description='C'),
         ])
         after = before.model_copy(update={'layers': [before.layers[0], before.layers[2]]})
-        project = ProjectInfo(id='abcdef123456', file_name='section.pdf', image_url='/', page_count=2,
-                              table=TableData(boreholes=[before]))
+        project = ProjectState(id='abcdef123456', file_name='section.pdf', image_url='/', page_count=2,
+                               table=TableData(boreholes=[before]), drawing_tables={2: TableData(boreholes=[before])})
         with TemporaryDirectory() as folder, patch.object(store, 'PROJECTS_DIR', Path(folder)), \
                 patch.object(store, 'UPLOAD_DIR', Path(folder) / 'uploads'):
             store.save_project(project)
@@ -46,9 +54,12 @@ class GeometryTest(unittest.TestCase):
                 store.write_json(store.annotations_path(project, page), annotation.model_dump_json())
             saved = edit_well(project.id, 0, WellEdit(previous=before, well=after, layer_sources=[0, 2]))
             self.assertEqual(saved.table.boreholes[0].layers, after.layers)
-            for page in (1, 2):
-                points = calibrate(store.load_annotation(project, page), saved.table).manual_layers['123']
-                self.assertEqual([point.model_dump() for point in points], [{'index': 1, 'x': 20, 'y': 50 + page}])
+            points = calibrate(store.load_annotation(project, 1), saved.table).manual_layers['123']
+            self.assertEqual([point.model_dump() for point in points], [{'index': 1, 'x': 20, 'y': 51}])
+            second = get_project(project.id, 2)
+            self.assertEqual(second.table.boreholes, [before])
+            points = calibrate(store.load_annotation(project, 2), second.table).manual_layers['123']
+            self.assertEqual([point.index for point in points], [1, 2])
 
     def test_vertical_horizons_project_above_and_below_both_lines(self):
         horizons = VerticalHorizons(width=100, height=100, upper_y=20, lower_y=70,

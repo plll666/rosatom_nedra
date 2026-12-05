@@ -1,6 +1,7 @@
 """Проверка подписей номеров, устьев, забоев и воды по ручной транскрипции PDF."""
 
 import argparse
+import sys
 import json
 from math import sqrt
 from pathlib import Path
@@ -169,7 +170,7 @@ def main() -> None:
                                    'within_tolerance': sum(row['within_tolerance'] is True for row in horizon_checks),
                                    'wells': horizon_checks}
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    print(f'Elapsed: {perf_counter() - started:.2f} s')
+    print(f'Elapsed: {perf_counter() - started:.2f} s', file=sys.stderr)
 
 
 if __name__ == '__main__':
