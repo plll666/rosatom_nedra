@@ -1,0 +1,577 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { layerRef, linkKey, type LayerCorrelation, type SceneGroup, type SceneInterval, type SceneModel, type SceneSelection } from './sceneData';
+import type { projectTrace, SectionTrace } from './sectionTraces';
+
+export type CameraView = 'fit' | 'front' | 'isometric';
+export type SceneHover = { text: string; x: number; y: number } | null;
+type Pickable = { mesh: THREE.Mesh; selection: SceneSelection; text: string; interval?: SceneInterval };
+type SectionObject = THREE.Line | THREE.Mesh;
+type CorrelationMesh = { object: SectionObject; text: string; numbers?: readonly string[]; trace?: SectionTrace;
+  link?: LayerCorrelation; key?: string };
+type ViewWell = {
+  number: string;
+  x: number;
+  top: number;
+  low: number;
+  group: THREE.Group;
+  layers: THREE.Group;
+  water: THREE.Group;
+  ore: THREE.Group;
+  lowOre: THREE.Group;
+  picks: Pickable[];
+  label: HTMLButtonElement;
+};
+
+const measure = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const isometric = new THREE.Vector3(.37, .22, 1).normalize();
+const front = new THREE.Vector3(0, 0, 1);
+const sameSelection = (a: SceneSelection | null, b: SceneSelection | null) =>
+  a?.number === b?.number && a?.layerIndex === b?.layerIndex;
+
+export function createBoreholeRenderer(
+  host: HTMLDivElement,
+  labels: HTMLDivElement,
+  onSelect: (selection: SceneSelection | null) => void,
+  onTraceSelect: (trace: SectionTrace) => void,
+  onLinkSelect: (link: LayerCorrelation) => void,
+  onHover: (hover: SceneHover) => void,
+  onLost: () => void,
+) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setClearColor(0xf1f4f3);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const canvas = renderer.domElement;
+  canvas.setAttribute('aria-hidden', 'true');
+  host.append(canvas);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 1000);
+  camera.position.copy(isometric).multiplyScalar(180);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = false;
+  controls.autoRotateSpeed = .5;
+  controls.minPolarAngle = Math.PI / 12;
+  controls.maxPolarAngle = Math.PI * .55;
+  controls.minZoom = .22;
+  controls.maxZoom = 12;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb5b9ab, 2.45));
+  const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.8);
+  keyLight.position.set(-36, 90, 62);
+  scene.add(keyLight);
+
+  const cylinders = new THREE.CylinderGeometry(1, 1, 1, 30);
+  const ring = new THREE.TorusGeometry(1, .075, 8, 40);
+  const stripe = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true, -.14, .28);
+  const shaftMaterial = new THREE.MeshStandardMaterial({ color: 0x7d8e88, roughness: .88 });
+  const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x197ea9, roughness: .64 });
+  const oreMaterial = new THREE.MeshStandardMaterial({ color: 0xba4439, roughness: .72 });
+  const lowOreMaterial = new THREE.MeshStandardMaterial({ color: 0x5b8656, roughness: .72 });
+  const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x227e86 });
+  const hoverMaterial = new THREE.MeshBasicMaterial({ color: 0x719398 });
+  const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
+  const materials = new Map<string, THREE.MeshStandardMaterial>();
+  const dashedMaterial = new THREE.LineDashedMaterial({ color: 0x38656a, dashSize: 1.15, gapSize: .75,
+    transparent: true, opacity: .8 });
+  const confirmedMaterial = new THREE.LineBasicMaterial({ color: 0x00766d });
+  const selectedLine = new THREE.LineBasicMaterial({ color: 0x034b8c, depthTest: false });
+  const selectedDash = new THREE.LineDashedMaterial({ color: 0x034b8c, dashSize: 1.15, gapSize: .75, depthTest: false });
+  const traceLine = new THREE.LineBasicMaterial({ color: 0x8d501a });
+  const traceFill = new THREE.MeshBasicMaterial({ color: 0xde9b36, side: THREE.DoubleSide,
+    transparent: true, opacity: .72 });
+  const selectedFill = new THREE.MeshBasicMaterial({ color: 0x59acd8, side: THREE.DoubleSide,
+    transparent: true, opacity: .78 });
+  const root = new THREE.Group();
+  scene.add(root);
+  let grid: THREE.GridHelper | undefined;
+  let wells: ViewWell[] = [];
+  let correlations: CorrelationMesh[] = [];
+  let selectedTrace: string | undefined;
+  let selectedLink: string | undefined;
+  let selection: SceneSelection | null = null;
+  let hovered: Pickable | undefined;
+  let visibleWellNumbers = new Set<string>() as ReadonlySet<string>;
+  let visibleGroups = new Set<SceneGroup>() as ReadonlySet<SceneGroup>;
+  let referenceElevation = 0;
+  let radius = 2;
+  let width = 1;
+  let height = 1;
+  let extent = 40;
+  let activeFrame: number | null = null;
+  let lastFrameTime: number | undefined;
+  let disposed = false;
+
+  const selectedTop = new THREE.Mesh(ring, outlineMaterial);
+  const selectedBottom = new THREE.Mesh(ring, outlineMaterial);
+  const hoveredTop = new THREE.Mesh(ring, hoverMaterial);
+  for (const outline of [selectedTop, selectedBottom, hoveredTop]) {
+    outline.rotation.x = Math.PI / 2;
+    outline.visible = false;
+    scene.add(outline);
+  }
+  const pointer = new THREE.Vector2();
+  const projected = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  let press: { x: number; y: number; id: number; dragged: boolean } | null = null;
+
+  function layerMaterial(color: string) {
+    let material = materials.get(color);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({ color, roughness: .86 });
+      materials.set(color, material);
+    }
+    return material;
+  }
+
+  function pipe(top: number, bottom: number, thickness: number, material: THREE.Material,
+                geometry: THREE.BufferGeometry = cylinders) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.y = (top + bottom) / 2;
+    mesh.scale.set(thickness, top - bottom, thickness);
+    return mesh;
+  }
+
+  function clearGrid() {
+    if (!grid) return;
+    scene.remove(grid);
+    grid.geometry.dispose();
+    const gridMaterials = Array.isArray(grid.material) ? grid.material : [grid.material];
+    for (const material of gridMaterials) material.dispose();
+    grid = undefined;
+  }
+
+  function clearCorrelations() {
+    for (const { object } of correlations) object.geometry.dispose();
+    correlations = [];
+  }
+
+  function setModel(model: SceneModel, traces: readonly NonNullable<ReturnType<typeof projectTrace>>[]) {
+    const previousNumbers = wells.map(well => well.number).join('\u0000');
+    clearCorrelations();
+    root.clear();
+    labels.replaceChildren();
+    clearGrid();
+    hovered = undefined;
+    canvas.classList.remove('has-pick');
+    onHover(null);
+    if (!model.wells.length) {
+      wells = [];
+      positionOutlines();
+      schedule();
+      return;
+    }
+    // Only the render elevation is relative; all tooltips and cards use the source values.
+    referenceElevation = Math.max(...model.wells.map(well => well.mouthElevation));
+    const minX = Math.min(...model.wells.map(well => well.x));
+    const maxX = Math.max(...model.wells.map(well => well.x));
+    const firstBottom = Math.min(...model.wells.map(well => Math.min(
+      well.mouthElevation, well.bottomElevation ?? well.mouthElevation,
+      well.waterElevation ?? well.mouthElevation, ...well.layers.map(layer => layer.bottomElevation),
+      well.ore?.bottomElevation ?? well.mouthElevation, well.lowOre?.bottomElevation ?? well.mouthElevation,
+    )));
+    const heightSpan = Math.max(12, referenceElevation - firstBottom);
+    const spacing = THREE.MathUtils.clamp(heightSpan * .24, 8, 35);
+    radius = THREE.MathUtils.clamp(spacing * .18, 1.3, 5.2);
+    extent = Math.max(18, (maxX - minX) * spacing + spacing * 2, heightSpan);
+    const renderX = (x: number) => (x - (minX + maxX) / 2) * spacing;
+
+    wells = model.wells.map(well => {
+      const x = renderX(well.x);
+      const mouth = well.mouthElevation - referenceElevation;
+      const lowest = Math.min(well.mouthElevation, ...well.layers.map(layer => layer.bottomElevation),
+        well.waterElevation ?? well.mouthElevation, well.ore?.bottomElevation ?? well.mouthElevation,
+        well.lowOre?.bottomElevation ?? well.mouthElevation, well.bottomElevation ?? well.mouthElevation);
+      const low = lowest - referenceElevation;
+      const group = new THREE.Group();
+      group.position.x = x;
+      root.add(group);
+      const layers = new THREE.Group();
+      const water = new THREE.Group();
+      const ore = new THREE.Group();
+      const lowOre = new THREE.Group();
+      group.add(layers, water, ore, lowOre);
+      const shaftHeight = mouth - low;
+      const shaft = pipe(mouth + .04, shaftHeight > 0 ? low : mouth - .36, radius * .13, shaftMaterial);
+      group.add(shaft);
+      // A wide, non-drawing mesh allows shaft selection even if its intervals are hidden.
+      const shaftHit = pipe(mouth + .4, shaftHeight > 0 ? low : mouth - .8, radius * .45, hitMaterial);
+      group.add(shaftHit);
+      const picks: Pickable[] = [
+        { mesh: shaftHit, selection: { number: well.number }, text: 'Скважина ' + well.number },
+      ];
+      for (const layer of well.layers) {
+        const mesh = pipe(layer.topElevation - referenceElevation, layer.bottomElevation - referenceElevation,
+          radius, layerMaterial(layer.color));
+        layers.add(mesh);
+        picks.push({ mesh, selection: { number: well.number, layerIndex: layer.index }, interval: layer,
+          text: 'Скважина ' + well.number + ' · слой ' + (layer.index + 1) + '\n' +
+            (layer.description || 'Состав не определён') + '\nМощность: ' + measure.format(layer.thickness) + ' м' });
+      }
+
+      if (well.waterElevation !== null) {
+        const mesh = new THREE.Mesh(ring, waterMaterial);
+        mesh.scale.set(radius * 1.04, radius * 1.04, Math.min(radius * 1.04, 4));
+        mesh.position.y = well.waterElevation - referenceElevation;
+        mesh.rotation.x = Math.PI / 2;
+        water.add(mesh);
+      }
+
+      function addOre(interval: SceneInterval | null, parent: THREE.Group, material: THREE.Material, rotation: number) {
+        if (!interval) return;
+        const mesh = pipe(interval.topElevation - referenceElevation, interval.bottomElevation - referenceElevation,
+          radius * 1.07, material, stripe);
+        mesh.rotation.y = rotation;
+        parent.add(mesh);
+      }
+      addOre(well.ore, ore, oreMaterial, 0);
+      addOre(well.lowOre, lowOre, lowOreMaterial, .36);
+
+      const label = document.createElement('button');
+      label.type = 'button';
+      label.className = 'borehole-scene__well-label';
+      label.setAttribute('aria-label', 'Выбрать скважину ' + well.number);
+      label.dataset.well = well.number;
+      label.textContent = well.number;
+      label.hidden = true;
+      labels.append(label);
+      return { number: well.number, x, top: mouth, low, group, layers, water, ore, lowOre, picks, label };
+    });
+
+    correlations = model.correlations.filter(link => link.status !== 'rejected').map(link => {
+      const { leftWell, rightWell, left, right, status } = link;
+      const x1 = renderX(leftWell.x);
+      const x2 = renderX(rightWell.x);
+      const midpoint = (layer: SceneInterval) => (layer.topElevation + layer.bottomElevation) / 2 - referenceElevation;
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(x1, midpoint(left), 0), new THREE.Vector3(x2, midpoint(right), 0),
+      ]), dashedMaterial);
+      line.computeLineDistances();
+      root.add(line);
+      return { object: line, numbers: [leftWell.number, rightWell.number], link,
+        key: linkKey(layerRef(leftWell, left), layerRef(rightWell, right)),
+        text: `${status === 'confirmed' ? 'Подтверждённая связь' : 'Предполагаемая связь'}\n${leftWell.number}, слой ${left.index + 1} ↔ ${rightWell.number}, слой ${right.index + 1}` };
+    });
+    for (const { trace, roof, base } of traces) {
+      const path = (points: typeof roof) => points.map(point =>
+        new THREE.Vector3(renderX(point.x), point.y - referenceElevation, .06));
+      const top = path(roof);
+      const bottom = base && path(base);
+      const notes = (trace.observations ?? []).map(item => `№ ${item.number}: ${item.status === 'absent' ? 'тело отсутствует' : 'данных нет'}`);
+      const text = [trace.name, 'Контур с листа · нажмите, чтобы открыть исходник', ...notes].join('\n');
+      if (bottom) {
+        const outline = [...top, ...bottom.reverse()];
+        if (outline[top.length - 1].equals(outline[top.length])) outline.splice(top.length, 1);
+        if (outline[0].equals(outline[outline.length - 1])) outline.pop();
+        const shape = new THREE.Shape(outline.map(point => new THREE.Vector2(point.x, point.y)));
+        const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), traceFill);
+        const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outline), traceLine);
+        root.add(fill, edge);
+        correlations.push({ object: fill, text, trace }, { object: edge, text, trace });
+      } else {
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(top), traceLine);
+        root.add(line);
+        correlations.push({ object: line, text, trace });
+      }
+    }
+
+    if (wells.length) {
+      grid = new THREE.GridHelper(extent * 1.65, 16, 0xa2b4ae, 0xc6d3ce);
+      grid.position.y = Math.min(...wells.map(well => well.low)) - heightSpan * .07;
+      scene.add(grid);
+    }
+    applyVisibility();
+    styleInterpretations();
+    if (previousNumbers !== wells.map(well => well.number).join('\u0000')) moveCamera('isometric');
+    schedule();
+  }
+
+  function styleInterpretations() {
+    for (const { object, trace, link, key } of correlations) {
+      if (trace) {
+        object.material = trace.id === selectedTrace ?
+          (object instanceof THREE.Mesh ? selectedFill : selectedLine) : (object instanceof THREE.Mesh ? traceFill : traceLine);
+      } else {
+        object.material = key === selectedLink ? (link?.status ? selectedLine : selectedDash) :
+          (link?.status ? confirmedMaterial : dashedMaterial);
+      }
+    }
+  }
+
+  function applyVisibility() {
+    for (const correlation of correlations) {
+      correlation.object.visible = correlation.trace ? visibleGroups.has('traces') : visibleGroups.has('correlations') &&
+        !!correlation.numbers?.every(number => visibleWellNumbers.has(number));
+    }
+    for (const well of wells) {
+      well.group.visible = visibleWellNumbers.has(well.number);
+      well.layers.visible = visibleGroups.has('layers');
+      well.water.visible = visibleGroups.has('water');
+      well.ore.visible = visibleGroups.has('ore');
+      well.lowOre.visible = visibleGroups.has('lowOre');
+    }
+    clearHover();
+    positionOutlines();
+  }
+
+  function positionOutlines() {
+    const chosen = wells.find(well => well.number === selection?.number && well.group.visible);
+    const band = chosen?.layers.visible
+      ? chosen.picks.find(pick => sameSelection(pick.selection, selection))?.interval : undefined;
+    const selectedRadius = radius * 1.09;
+    selectedTop.visible = Boolean(chosen && (band || selection?.layerIndex === undefined));
+    selectedBottom.visible = Boolean(band);
+    if (chosen) {
+      selectedTop.position.set(chosen.x, band ? band.topElevation - referenceElevation : chosen.top, 0);
+      selectedTop.scale.set(selectedRadius, selectedRadius, 1.55);
+      if (band) {
+        selectedBottom.position.set(chosen.x, band.bottomElevation - referenceElevation, 0);
+        selectedBottom.scale.copy(selectedTop.scale);
+      }
+    }
+    hoveredTop.visible = Boolean(hovered && !sameSelection(hovered.selection, selection));
+    if (hoveredTop.visible && hovered) {
+      const well = wells.find(item => item.number === hovered?.selection.number);
+      if (well) {
+        hoveredTop.position.set(well.x, hovered.interval ? hovered.interval.topElevation - referenceElevation : well.top, 0);
+        hoveredTop.scale.set(radius * 1.06, radius * 1.06, 1.1);
+      }
+    }
+    for (const well of wells) {
+      well.label.classList.toggle('is-selected', well === chosen);
+      well.label.setAttribute('aria-pressed', String(well === chosen));
+    }
+  }
+
+  function moveCamera(view: CameraView) {
+    const visible = wells.filter(well => well.group.visible);
+    const framed = visible.length ? visible : wells;
+    if (!framed.length) return;
+    const xMin = Math.min(...framed.map(well => well.x)) - radius * 1.6;
+    const xMax = Math.max(...framed.map(well => well.x)) + radius * 1.6;
+    const yMin = Math.min(...framed.map(well => well.low)) - radius;
+    const yMax = Math.max(...framed.map(well => well.top)) + Math.max(5, radius * 3);
+    const direction = view === 'fit'
+      ? camera.position.clone().sub(controls.target).normalize()
+      : view === 'front' ? front : isometric;
+    const target = new THREE.Vector3((xMin + xMax) / 2, (yMin + yMax) / 2, 0);
+    const distance = Math.max(extent * 2.5, 60);
+    camera.position.copy(target).addScaledVector(direction, distance);
+    camera.far = distance * 5;
+    camera.zoom = 1;
+    controls.target.copy(target);
+    camera.lookAt(target);
+    controls.update();
+    camera.updateMatrixWorld();
+
+    let horizontal = 0;
+    let vertical = 0;
+    for (const x of [xMin, xMax]) for (const y of [yMin, yMax]) for (const z of [-radius, radius]) {
+      projected.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+      horizontal = Math.max(horizontal, Math.abs(projected.x));
+      vertical = Math.max(vertical, Math.abs(projected.y));
+    }
+    const halfHeight = Math.max(vertical, horizontal * height / width, 6) * 1.15;
+    updateProjection(halfHeight);
+    schedule();
+  }
+
+  function updateProjection(halfHeight = camera.top) {
+    camera.top = halfHeight;
+    camera.bottom = -halfHeight;
+    camera.right = halfHeight * width / height;
+    camera.left = -camera.right;
+    camera.updateProjectionMatrix();
+  }
+
+  function resize() {
+    const newWidth = Math.max(host.clientWidth, 1);
+    const newHeight = Math.max(host.clientHeight, 1);
+    if (newWidth === width && newHeight === height) return;
+    width = newWidth;
+    height = newHeight;
+    renderer.setSize(width, height, false);
+    updateProjection();
+    schedule();
+  }
+
+  function schedule() {
+    if (!disposed && activeFrame === null) activeFrame = requestAnimationFrame(render);
+  }
+
+  function render(time: number) {
+    if (disposed) return;
+    if (controls.autoRotate) {
+      const seconds = lastFrameTime === undefined ? 0 : Math.min(.05, (time - lastFrameTime) / 1000);
+      controls.update(seconds);
+      lastFrameTime = time;
+    }
+    renderer.render(scene, camera);
+    for (const well of wells) {
+      projected.set(well.x, well.top + radius * 1.6, 0).project(camera);
+      const visible = well.group.visible && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1 &&
+        Math.abs(projected.z) < 1;
+      well.label.hidden = !visible;
+      if (visible) {
+        const left = (projected.x + 1) * width / 2;
+        const top = (1 - projected.y) * height / 2;
+        well.label.style.transform = 'translate(' + left + 'px, ' + top + 'px) translate(-50%, -50%)';
+      }
+    }
+    activeFrame = null;
+    if (controls.autoRotate) schedule();
+  }
+
+  function pickAt(event: PointerEvent): Pickable | undefined {
+    const bounds = canvas.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width;
+    const y = (event.clientY - bounds.top) / bounds.height;
+    if (!Number.isFinite(x + y)) return undefined;
+    pointer.set(x * 2 - 1, 1 - y * 2);
+    raycaster.setFromCamera(pointer, camera);
+    const candidates = wells.flatMap(well => !well.group.visible ? [] :
+      well.picks.filter(pick => pick.mesh.parent?.visible));
+    const hits = raycaster.intersectObjects(candidates.map(pick => pick.mesh), false);
+    return candidates.find(pick => pick.mesh === hits[0]?.object);
+  }
+
+  function correlationAtPointer() {
+    const visible = correlations.filter(item => item.object.visible);
+    raycaster.params.Line!.threshold = .55;
+    const hits = raycaster.intersectObjects(visible.map(item => item.object), false);
+    const matches = hits.map(hit => visible.find(item => item.object === hit.object));
+    return matches.find(item => item?.trace) ?? matches[0];
+  }
+
+  function clearHover() {
+    onHover(null);
+    canvas.classList.remove('has-pick');
+    if (!hovered) return;
+    hovered = undefined;
+    positionOutlines();
+    schedule();
+  }
+  function pointerDown(event: PointerEvent) {
+    press = { x: event.clientX, y: event.clientY, id: event.pointerId, dragged: false };
+    clearHover();
+  }
+  function pointerMove(event: PointerEvent) {
+    if (press) {
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5) press.dragged = true;
+      return;
+    }
+    const hit = pickAt(event);
+    if (!hit) {
+      clearHover();
+      const correlation = correlationAtPointer();
+      canvas.classList.toggle('has-pick', !!correlation);
+      const bounds = host.getBoundingClientRect();
+      onHover(correlation ? { text: correlation.text, x: event.clientX - bounds.left, y: event.clientY - bounds.top } : null);
+      return;
+    }
+    if (hovered !== hit) {
+      hovered = hit;
+      canvas.classList.add('has-pick');
+      positionOutlines();
+      schedule();
+    }
+    const bounds = host.getBoundingClientRect();
+    onHover({ text: hit.text, x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+  }
+  function pointerUp(event: PointerEvent) {
+    const start = press;
+    press = null;
+    if (!start || start.id !== event.pointerId || start.dragged ||
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5 || event.button !== 0) return;
+    const hit = pickAt(event);
+    const correlation = hit ? undefined : correlationAtPointer();
+    if (correlation?.trace) {
+      onTraceSelect(correlation.trace);
+      return;
+    }
+    if (correlation?.link) { onLinkSelect(correlation.link); return; }
+    onSelect(hit?.selection ?? (selection ? { number: selection.number } : null));
+  }
+  function pointerCancel() {
+    press = null;
+    clearHover();
+  }
+  function selectWellLabel(event: MouseEvent) {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const number = event.target.dataset.well;
+    if (number !== undefined) onSelect({ number });
+  }
+  function contextLost(event: Event) {
+    event.preventDefault();
+    onLost();
+  }
+  function dropHoverForCamera() {
+    clearHover();
+    schedule();
+  }
+  canvas.addEventListener('pointerdown', pointerDown);
+  canvas.addEventListener('pointermove', pointerMove);
+  canvas.addEventListener('pointerup', pointerUp);
+  canvas.addEventListener('pointercancel', pointerCancel);
+  canvas.addEventListener('pointerleave', clearHover);
+  canvas.addEventListener('webglcontextlost', contextLost);
+  labels.addEventListener('click', selectWellLabel);
+  controls.addEventListener('change', schedule);
+  controls.addEventListener('start', dropHoverForCamera);
+  const observer = new ResizeObserver(resize);
+  observer.observe(host);
+  resize();
+
+  return {
+    setModel,
+    setInterpretationSelection(trace?: string, link?: string) {
+      selectedTrace = trace;
+      selectedLink = link;
+      styleInterpretations();
+      schedule();
+    },
+    moveCamera,
+    setVisibility(numbers: ReadonlySet<string>, groups: ReadonlySet<SceneGroup>) {
+      visibleWellNumbers = numbers;
+      visibleGroups = groups;
+      applyVisibility();
+      schedule();
+    },
+    setSelection(value: SceneSelection | null) {
+      selection = value;
+      positionOutlines();
+      schedule();
+    },
+    setAutoRotate(active: boolean) {
+      controls.autoRotate = active;
+      lastFrameTime = undefined;
+      schedule();
+    },
+    dispose() {
+      disposed = true;
+      if (activeFrame !== null) cancelAnimationFrame(activeFrame);
+      observer.disconnect();
+      controls.removeEventListener('change', schedule);
+      controls.removeEventListener('start', dropHoverForCamera);
+      controls.dispose();
+      canvas.removeEventListener('pointerdown', pointerDown);
+      canvas.removeEventListener('pointermove', pointerMove);
+      canvas.removeEventListener('pointerup', pointerUp);
+      canvas.removeEventListener('pointercancel', pointerCancel);
+      canvas.removeEventListener('pointerleave', clearHover);
+      canvas.removeEventListener('webglcontextlost', contextLost);
+      labels.removeEventListener('click', selectWellLabel);
+      clearGrid();
+      clearCorrelations();
+      root.clear();
+      for (const material of [...materials.values(), dashedMaterial, confirmedMaterial, selectedLine, selectedDash,
+        traceLine, traceFill, selectedFill,
+        shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
+        outlineMaterial, hoverMaterial, hitMaterial]) material.dispose();
+      for (const geometry of [cylinders, ring, stripe]) geometry.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      canvas.remove();
+      labels.replaceChildren();
+    },
+  };
+}
