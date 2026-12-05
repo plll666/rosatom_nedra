@@ -1,0 +1,14 @@
+{
+  "directories": [
+    {
+      "path": ".",
+      "sheets": [
+        {
+          "image": "Разрез_1.jpg", "reference": "Разрез_1.xlsx", "anchors": "geometry-anchors.json",
+          "datum": {"width": 4859, "height": 2167, "y": 887, "elevation_m": 1100,
+                    "scale_start_x": 3631, "scale_end_x": 4025, "scale_length_m": 50}
+        }
+      ]
+    }
+  ]
+}

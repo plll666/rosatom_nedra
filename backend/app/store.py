@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 from .config import PROJECTS_DIR, UPLOAD_DIR
-from .models import ProjectInfo, TableData
+from .models import Borehole, ProjectInfo, TableData
 from .evaluation.annotation import Annotation
 
 
@@ -47,6 +47,36 @@ def annotations_path(project: ProjectInfo, page: int) -> Path:
 def load_annotation(project: ProjectInfo, page: int) -> Annotation | None:
     path = annotations_path(project, page)
     return Annotation.model_validate_json(path.read_text(encoding='utf-8')) if path.exists() else None
+
+
+def save_project_with_layer_remap(project: ProjectInfo, previous: Borehole, well: Borehole,
+                                  sources: list[int | None]) -> None:
+    """Move table-linked points only; independent geological annotations stay intact."""
+    updates = []
+    for path in annotations_path(project, 1).parent.glob('annotation-*.json'):
+        original = path.read_text(encoding='utf-8')
+        annotation = Annotation.model_validate_json(original)
+        annotated = next((item for item in annotation.wells if item.number == previous.number), None)
+        if not annotated or not annotated.table_layers:
+            continue
+        points = annotated.table_layers
+        annotated.table_layers = {
+            index: points[source] for index, source in enumerate(sources)
+            if source is not None and source in points and points[source].elevation == previous.layers[source].bottom_elevation
+            and points[source].elevation == well.layers[index].bottom_elevation
+        }
+        if annotated.table_layers != points:
+            updates.append((path, original, annotation.model_dump_json(indent=2)))
+    applied = []
+    try:
+        for path, original, updated in updates:
+            write_json(path, updated)
+            applied.append((path, original))
+        save_project(project)
+    except OSError:
+        for path, original in reversed(applied):
+            write_json(path, original)
+        raise
 
 
 def load_project(project_id: str) -> ProjectInfo | None:

@@ -1,0 +1,15 @@
+{
+  "source": "папка 2.pdf",
+  "page": 24,
+  "vertical_horizons": {"width": 5200, "height": 5200, "upper_y": 412.5, "lower_y": 932.5,
+                        "upper_elevation_m": 1200, "lower_elevation_m": 1100},
+  "annotation": "Ручная транскрипция подписей устьев и глубин под рисками забоев всех шести скважин профиля приложения 59. На этой же странице ниже размещена легенда приложения 66; числа легенды не относятся к профилю.",
+  "wells": [
+    {"number": "416", "mouth_elevation": "1228.00", "bottom_depth": "27.2"},
+    {"number": "415", "mouth_elevation": "1228.00", "bottom_depth": "130.1"},
+    {"number": "426", "mouth_elevation": "1230.00", "bottom_depth": "120.3"},
+    {"number": "4113", "mouth_elevation": "1232.00", "bottom_depth": "111.0"},
+    {"number": "417", "mouth_elevation": "1233.00", "bottom_depth": "100.1"},
+    {"number": "418", "mouth_elevation": "1236.00", "bottom_depth": "77.1"}
+  ]
+}

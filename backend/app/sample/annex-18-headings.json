@@ -1,0 +1,19 @@
+{
+  "source": "полная 1 папка .pdf",
+  "page": 2,
+  "annotation": "Ручная транскрипция подписей и визуальный отсчёт по увеличенному растру для 11 стволов. mouth_y — центр линии рельефа под треугольником, bottom_y — центр риски забоя, water_y — центр голубой риски под стрелкой (null, если видимой отметки нет). Слои и оруднение не размечались.",
+  "water_raster": {"width": 5200, "height": 5200},
+  "wells": [
+    {"number": "3828", "mouth_elevation": "1219.85", "bottom_depth": "140.0", "mouth_y": 246.5, "bottom_y": 1200.5, "water_y": null},
+    {"number": "3873", "mouth_elevation": "1219.93", "bottom_depth": "168.0", "mouth_y": 246.5, "bottom_y": 1390.5, "water_y": null},
+    {"number": "3827", "mouth_elevation": "1219.70", "bottom_depth": "166.0", "mouth_y": 248, "bottom_y": 1378.5, "water_y": null},
+    {"number": "3872", "mouth_elevation": "1219.37", "bottom_depth": "141.0", "mouth_y": 250, "bottom_y": 1210.5, "water_y": null},
+    {"number": "3874", "mouth_elevation": "1219.22", "bottom_depth": "129.0", "mouth_y": 251.5, "bottom_y": 1130, "water_y": null},
+    {"number": "8460", "mouth_elevation": "1217.30", "bottom_depth": "75.5", "mouth_y": 264, "bottom_y": 778.5, "water_depth": "38.0", "water_y": 522.5},
+    {"number": "3766", "mouth_elevation": "1219.47", "bottom_depth": "115.0", "mouth_y": 1971.5, "bottom_y": 2755, "water_y": null},
+    {"number": "8502", "mouth_elevation": "1227.50", "bottom_depth": "44.7", "mouth_y": 1995, "bottom_y": 2299.5, "water_depth": "8.0", "water_y": 2049},
+    {"number": "8500", "mouth_elevation": "1227.50", "bottom_depth": "66.3", "mouth_y": 1995, "bottom_y": 2446.5, "water_depth": "5.0", "water_y": 2030},
+    {"number": "8501", "mouth_elevation": "122.90", "bottom_depth": "38.6", "mouth_y": 1992, "bottom_y": 2255, "water_depth": "8.4", "water_y": 2051, "note": "Устье 122.90 напечатано на скане; согласованность с соседними отметками не подтверждена."},
+    {"number": "8503", "mouth_elevation": "1229.10", "bottom_depth": "30.0", "mouth_y": 1984.5, "bottom_y": 2188, "water_depth": "6.0", "water_y": 2026}
+  ]
+}

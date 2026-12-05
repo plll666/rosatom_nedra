@@ -3,22 +3,101 @@ from __future__ import annotations
 
 import io
 import re
+from textwrap import wrap
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
+from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from .models import Borehole, Layer, TableData, UraniumInterval
 
 MAX_LAYER_PAIRS = 18  # как в примере: столбцы D–AM
 
-HEADER_FILL = PatternFill("solid", fgColor="003A70")
-HEADER_FONT = Font(name="Arial", size=10, bold=True, color="FFFFFF")
-CELL_FONT = Font(name="Arial", size=10)
-THIN = Side(style="thin", color="B8C4D4")
-BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+HEADER_FILLS = tuple(PatternFill("solid", fgColor=color) for color in ("233E48", "315860", "3C636B", "544A61"))
+HEADER_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+CELL_FONT = Font(name="Calibri", size=11, color="263C43")
+NUMBER_FONT = Font(name="Calibri", size=11, bold=True, color="244D55")
+ROW_FILLS = tuple(PatternFill("solid", fgColor=color) for color in ("FFFFFF", "EFF5F3"))
+# Excel reads the background color for conditional fills.
+MISSING_FILL = PatternFill(bgColor="FFFCE1E0")
+MISSING_FONT = Font(color="9B2424", bold=True)
+BOTTOM = Side(style="thin", color="DEE7E4")
+SECTION_EDGE = Side(style="thin", color="BACCC7")
+BORDER = Border(bottom=BOTTOM)
+SECTION_BORDER = Border(left=SECTION_EDGE, bottom=BOTTOM)
 CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
-LEFT = Alignment(horizontal="left", vertical="center", wrap_text=True)
+LEFT = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
+
+
+def wrapped_lines(text: str, width: int) -> int:
+    return sum(max(1, len(wrap(line, width, break_long_words=False, break_on_hyphens=False)))
+               for line in text.splitlines())
+
+
+def blank_formula(reference: str) -> str:
+    return f'LEN(TRIM({reference}&""))=0'
+
+
+def highlight_missing(sheet, column: str, first: int, last: int, counterpart: str | None = None) -> None:
+    if first > last:
+        return
+    empty = blank_formula(f'{column}{first}')
+    if counterpart:
+        empty = f'AND({empty},NOT({blank_formula(f"{counterpart}{first}")}))'
+    sheet.conditional_formatting.add(f'{column}{first}:{column}{last}',
+                                     FormulaRule(formula=[empty], fill=MISSING_FILL, font=MISSING_FONT))
+
+
+def add_check_sheet(workbook: Workbook, issues: list[tuple[str, str, str]]) -> None:
+    sheet = workbook.create_sheet('Проверка')
+    sheet.sheet_view.showGridLines = False
+    sheet.sheet_properties.tabColor = '9B2424'
+    sheet.merge_cells('A1:D1')
+    title = sheet['A1']
+    title.value = 'Заполните красные ячейки на листе Sheet1 по исходному разрезу.'
+    title.alignment = LEFT
+    title.font = CELL_FONT
+    sheet.row_dimensions[1].height = 30
+    sheet.merge_cells('A2:D2')
+    sheet['A2'] = ('Ниже — пропуски на момент выгрузки. Если стереть значение в Sheet1, '
+                   'следите за красной подсветкой на самом листе.')
+    sheet['A2'].alignment = LEFT
+    sheet['A2'].font = CELL_FONT
+    sheet.row_dimensions[2].height = 32
+    for column, heading, width in zip('ABCD', ('Скважина', 'Что заполнить', 'Ячейка', 'Статус'), (19, 52, 14, 22)):
+        cell = sheet[f'{column}3']
+        cell.value = heading
+        cell.font = HEADER_FONT
+        cell.fill = HEADER_FILLS[0]
+        cell.alignment = LEFT
+        sheet.column_dimensions[column].width = width
+    sheet.row_dimensions[3].height = 24
+    sheet.freeze_panes = 'A4'
+    if not issues:
+        sheet['B4'] = 'Пропусков при выгрузке нет.'
+        sheet['B4'].alignment = LEFT
+        sheet['B4'].font = CELL_FONT
+        sheet.row_dimensions[4].height = 24
+        return
+    for row, (number, field, address) in enumerate(issues, start=4):
+        for col, value in enumerate((number, field, address), start=1):
+            cell = sheet.cell(row, col, value)
+            cell.data_type = 's'
+        sheet.cell(row, 4, f'=IF({blank_formula(f"Sheet1!{address}")},"Заполните","Заполнено")')
+        link = sheet.cell(row, 3)
+        link.hyperlink = Hyperlink(ref=link.coordinate, location=f'Sheet1!{address}', display=address)
+        for cell in sheet[row]:
+            cell.alignment = LEFT
+            cell.fill = ROW_FILLS[row % 2]
+            cell.font = CELL_FONT
+            cell.border = BORDER
+        link.font = Font(name='Calibri', size=11, color='244D55', underline='single')
+        sheet.row_dimensions[row].height = max(24, 15 * wrapped_lines(field, 45) + 6)
+    sheet.conditional_formatting.add(f'D4:D{sheet.max_row}', FormulaRule(
+        formula=['D4="Заполните"'], fill=MISSING_FILL, font=MISSING_FONT))
 
 
 def read_workbook(source) -> TableData:
@@ -55,15 +134,25 @@ def build_workbook(table: TableData) -> Workbook:
     headers.extend([None, "Верхняя граница < 0,01%, м от устья",
                     "Нижняя граница < 0,01%, м от устья"])
 
-    for col, title in enumerate(headers, start=1):
+    widths = [17, 19, 22] + [18, 36] * MAX_LAYER_PAIRS + [19, 19, 21, 21]
+    header_lines = 1
+    for col, (title, width) in enumerate(zip(headers, widths), start=1):
         cell = ws.cell(row=1, column=col, value=title)
         cell.font = HEADER_FONT
-        cell.fill = HEADER_FILL
+        group = 0 if col <= 3 else 3 if col >= 40 else 1 + ((col - 4) // 2) % 2
+        cell.fill = HEADER_FILLS[group]
         cell.alignment = CENTER
-        cell.border = BORDER
+        ws.column_dimensions[get_column_letter(col)].width = width
+        if title:
+            available_width = width + widths[col] if col == 40 else width
+            header_lines = max(header_lines, wrapped_lines(title, available_width - 4))
     ws.merge_cells('AN1:AO1')
+    ws['A1'].comment = Comment('Красная заливка отмечает пропуск. Заполните выделенные ячейки по разрезу. '
+                              'Пустые пары для отсутствующих интервалов и свободные пары слоёв допустимы.', 'Росатом Недра')
 
-    # --- данные ---
+    layer_counts = []
+    interval_rows = {40: set(), 42: set()}
+    issues = []
     for row_idx, borehole in enumerate(table.boreholes, start=2):
         number = borehole.number
         values: list[object] = [
@@ -71,12 +160,29 @@ def build_workbook(table: TableData) -> Workbook:
             borehole.mouth_elevation,
             borehole.water_elevation,
         ]
+        missing = {col for col in (2, 3) if values[col - 1] is None}
+        expected_layers = max(1, len(borehole.layers))
+        layer_counts.append(expected_layers)
+        row_lines = max(1, wrapped_lines(number, widths[0] - 3))
         for i in range(MAX_LAYER_PAIRS):
             layer = borehole.layers[i] if i < len(borehole.layers) else None
             values.append(layer.bottom_elevation if layer else None)
             values.append(layer.description if layer else None)
-        for interval in (borehole.uranium_001, borehole.uranium_below_001):
+            if i < expected_layers:
+                if not layer or layer.bottom_elevation is None:
+                    missing.add(4 + 2 * i)
+                if not layer or not layer.description.strip():
+                    missing.add(5 + 2 * i)
+                else:
+                    row_lines = max(row_lines, wrapped_lines(layer.description, widths[4] - 5))
+        for col, interval in ((40, borehole.uranium_001), (42, borehole.uranium_below_001)):
             values.extend([interval.top, interval.bottom])
+            if interval.top is not None or interval.bottom is not None:
+                interval_rows[col].add(row_idx)
+                if interval.top is None:
+                    missing.add(col)
+                if interval.bottom is None:
+                    missing.add(col + 1)
 
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=row_idx, column=col, value=value)
@@ -84,22 +190,39 @@ def build_workbook(table: TableData) -> Workbook:
                 cell.data_type = "s"
             elif isinstance(value, float):
                 cell.number_format = "0.00"
-            cell.font = CELL_FONT
-            cell.border = BORDER
-            cell.alignment = LEFT if (col > 3 and col % 2 == 1) or col == 1 else CENTER
+            cell.font = NUMBER_FONT if col == 1 else CELL_FONT
+            cell.fill = ROW_FILLS[row_idx % 2]
+            cell.border = SECTION_BORDER if col >= 4 and col % 2 == 0 else BORDER
+            cell.alignment = LEFT if col == 1 or (4 <= col <= 39 and col % 2 == 1) else CENTER
+            if col in missing:
+                field = headers[col - 1] if col not in (40, 41) else ('Верхняя' if col == 40 else 'Нижняя') + ' граница ≥ 0,01%'
+                cell.comment = Comment(f'Заполните значение по исходному разрезу: {field}.', 'Росатом Недра')
+                issues.append((number, field, cell.coordinate))
+        ws.row_dimensions[row_idx].height = min(409, max(25, 15 * row_lines + 8))
 
-    # --- ширины столбцов ---
-    ws.column_dimensions["A"].width = 16
-    ws.column_dimensions["B"].width = 14
-    ws.column_dimensions["C"].width = 16
-    for col in range(4, 3 + MAX_LAYER_PAIRS * 2 + 1):
-        letter = get_column_letter(col)
-        ws.column_dimensions[letter].width = 13 if col % 2 == 0 else 28
-    for col in range(40, 44):
-        ws.column_dimensions[get_column_letter(col)].width = 24
-    ws.freeze_panes = "B2"
-    ws.row_dimensions[1].height = 42
+    last_row = len(table.boreholes) + 1
+    for col in ('A', 'B', 'C'):
+        highlight_missing(ws, col, 2, last_row)
+    for col in range(4, 44, 2):
+        left, right = map(get_column_letter, (col, col + 1))
+        highlight_missing(ws, left, 2, last_row, right)
+        highlight_missing(ws, right, 2, last_row, left)
+        if col < 40:
+            rows = (row for row, count in enumerate(layer_counts, start=2) if count >= (col - 4) // 2 + 1)
+        else:
+            rows = sorted(interval_rows[col])
+        # Относительная ссылка проверяет каждую ячейку ожидаемой пары отдельно.
+        for row in rows:
+            first, second = ws.cell(row, col), ws.cell(row, col + 1)
+            ws.conditional_formatting.add(f'{first.coordinate}:{second.coordinate}', FormulaRule(
+                formula=[blank_formula(first.coordinate)], fill=MISSING_FILL, font=MISSING_FONT))
 
+    ws.freeze_panes = "D2"
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = "315860"
+    ws.row_dimensions[1].height = 15 * header_lines + 12
+
+    add_check_sheet(wb, issues)
     return wb
 
 

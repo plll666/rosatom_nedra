@@ -84,6 +84,7 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
     confusion = defaultdict(Counter)
     classes = defaultdict(Counter)
     produced_classes = set()
+    well_numbers = Counter()
     boundary = Counter()
     interval_support = interval_matches = interval_false_positives = 0
 
@@ -94,6 +95,10 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
                            deletions=deletions, insertions=insertions)
 
     for reference, prediction, rankings in samples:
+        expected_numbers = Counter(well.number for well in reference.boreholes)
+        predicted_numbers = Counter(well.number for well in prediction.boreholes)
+        well_numbers.update(reference=len(reference.boreholes), predicted=len(prediction.boreholes),
+                            matched=sum((expected_numbers & predicted_numbers).values()))
         for expected, actual in well_pairs(reference.boreholes, prediction.boreholes):
             for field in ('number', 'mouth_elevation', 'water_elevation'):
                 measure(field, getattr(expected, field, None), getattr(actual, field, None))
@@ -146,6 +151,8 @@ def evaluate(samples: list[tuple[TableData, TableData, dict[str, list[list[str]]
         class_total.update(counts)
     return {
         'characters': {**character_result(combined), 'fields': {k: character_result(v) for k, v in fields.items()}},
+        'well_numbers': {**well_numbers, 'precision': rate(well_numbers['matched'], well_numbers['predicted']),
+                         'recall': rate(well_numbers['matched'], well_numbers['reference'])},
         'lithology': {'reference_classes': len(classes), 'predicted_classes': len(produced_classes),
                       'checked_classes': sum(bool(c['predicted']) for c in classes.values()),
                       'coverage': rate(class_total['predicted'], class_total['reference']),

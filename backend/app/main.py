@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .config import (
     ALLOWED_IMAGE_EXT,
@@ -30,18 +30,20 @@ from .config import (
     STATIC_DIR,
     UPLOAD_DIR,
 )
-from .legend import LITHOLOGIES
-from .evaluation.annotation import Annotation
+from .legend import LITHOLOGIES, SOURCES, SYMBOLS, UNRESOLVED_DEMO_NAMES
+from .evaluation.annotation import AnnotatedWell, Annotation, TableLayerPoint
+from .evaluation.geometry import check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate
 from .geometry import PageGeometry, annotation_from_ocr, calibrate
 from .export_xlsx import export_to_bytes, read_workbook
-from .models import ProcessResult, ProjectInfo, TableData
+from .models import Borehole, ProcessResult, ProjectInfo, TableData
 from .pipeline import run_with_evidence
 from . import store
 
 app = FastAPI(title="ГеоРазрез", version="0.1.0")
 PDF_LOCK = Lock()
 TABLE_LOCK = Lock()
+ANNOTATION_LOCK = Lock()
 SAMPLE_DIR = Path(__file__).with_name("sample")
 MAX_UPLOAD = 320 * 1024 * 1024
 IMAGE_FORMATS = {"PNG", "JPEG", "TIFF", "BMP"}
@@ -68,6 +70,20 @@ def health() -> dict:
 def lithologies() -> dict:
     """Справочник легенд для ручного ввода."""
     return {"lithologies": LITHOLOGIES}
+
+
+@app.get('/api/legend')
+def legend() -> dict:
+    return {'schema_version': 1, 'coordinate_size': 1400,
+            'sources': {key: {**source, 'image_url': f'/api/legend/{key}.png'} for key, source in SOURCES.items()},
+            'symbols': SYMBOLS, 'unresolved_demo_names': UNRESOLVED_DEMO_NAMES}
+
+
+@app.get('/api/legend/{source}.png')
+def legend_image(source: str) -> FileResponse:
+    if source not in SOURCES:
+        raise HTTPException(404, 'Легенда не найдена')
+    return FileResponse(Path(__file__).with_name('legend_images') / f'{source}.png', media_type='image/png')
 
 
 def render_pdf(source: Path, preview: Path, page: int) -> int:
@@ -225,7 +241,12 @@ def get_evaluation(project_id: str, page: int = 1) -> dict:
         return {'page': page, 'metrics': None, 'reason': 'Нет сохранённого результата OCR страницы'}
     evidence = json.loads(path.read_text(encoding='utf-8'))
     prediction = TableData.model_validate(evidence['table'])
-    return {'page': page, 'extractor': 'ocr-baseline', 'metrics': evaluate([(annotation.reference, prediction, {})])}
+    proposal = annotation_from_ocr(evidence, page)
+    if (annotation.width, annotation.height) != (evidence['width'], evidence['height']):
+        raise HTTPException(409, 'Эталон и OCR относятся к разным версиям растра. Сверьте разметку страницы.')
+    reviewed = store.load_annotation(project, page)
+    return {'page': page, 'extractor': 'ocr-baseline', 'metrics': evaluate([(annotation.reference, prediction, {})]),
+            'geometry': summarize_geometry(check_geometry(annotation.reference, proposal, reviewed))}
 
 
 @app.put("/api/projects/{project_id}/annotation", response_model=Annotation)
@@ -234,8 +255,50 @@ def save_annotation(project_id: str, annotation: Annotation) -> Annotation:
     with Image.open(page_image(project, annotation.page)) as image:
         if image.size != (annotation.width, annotation.height):
             raise HTTPException(422, "Разметка не соответствует размеру изображения")
-    store.write_json(store.annotations_path(project, annotation.page), annotation.model_dump_json(indent=2))
+    with ANNOTATION_LOCK:
+        # The general annotation editor never edits points linked to table rows.
+        current = project_annotation(project, annotation.page)
+        for well in current.wells if current else []:
+            existing = next((item for item in annotation.wells if item.number == well.number), None)
+            if existing is not None:
+                existing.table_layers = well.table_layers
+            elif well.table_layers:
+                annotation.wells.append(AnnotatedWell(number=well.number, table_layers=well.table_layers))
+        annotation = Annotation.model_validate(annotation.model_dump())
+        store.write_json(store.annotations_path(project, annotation.page), annotation.model_dump_json(indent=2))
     return annotation
+
+
+class LayerPlacement(TableLayerPoint):
+    number: str = Field(min_length=1, max_length=64)
+    index: int = Field(ge=0, lt=18)
+
+
+@app.put('/api/projects/{project_id}/layer-point')
+def save_layer_point(project_id: str, payload: LayerPlacement, page: int = 1) -> dict:
+    project = get_project(project_id)
+    with Image.open(page_image(project, page)) as image:
+        width, height = image.size
+    if payload.x >= width or payload.y >= height:
+        raise HTTPException(422, 'Точка выходит за границы чертежа')
+    with TABLE_LOCK, ANNOTATION_LOCK:
+        project = get_project(project_id)
+        rows = [well for well in project.table.boreholes if well.number == payload.number]
+        if (len(rows) != 1 or payload.index >= len(rows[0].layers)
+                or rows[0].layers[payload.index].bottom_elevation != payload.elevation):
+            raise HTTPException(409, 'Слой изменился. Обновите таблицу и укажите точку заново.')
+        annotation = project_annotation(project, page) or Annotation(page=page, width=width, height=height)
+        if (annotation.width, annotation.height) != (width, height):
+            raise HTTPException(409, 'Размер чертежа изменился. Откройте лист заново.')
+        well = next((item for item in annotation.wells if item.number == payload.number), None)
+        if well is None:
+            if len(annotation.wells) >= 1000:
+                raise HTTPException(422, 'Достигнут предел разметки: 1000 скважин на листе.')
+            well = AnnotatedWell(number=payload.number)
+            annotation.wells.append(well)
+        well.table_layers[payload.index] = TableLayerPoint(x=payload.x, y=payload.y, elevation=payload.elevation)
+        store.write_json(store.annotations_path(project, page), annotation.model_dump_json(indent=2))
+    return {'saved': True}
 
 
 @app.post("/api/projects/{project_id}/process", response_model=ProcessResult)
@@ -273,6 +336,63 @@ def save_table(project_id: str, payload: TableUpdate) -> ProjectInfo:
         project = store.update_table(project_id, payload.table)
     if project is None:
         raise HTTPException(status_code=404, detail="Проект не найден")
+    return project
+
+
+class WellEdit(BaseModel):
+    previous: Borehole | None
+    well: Borehole | None
+    layer_sources: list[int | None] | None = Field(default=None, max_length=18)
+
+
+@app.put('/api/projects/{project_id}/wells/{index}', response_model=ProjectInfo)
+def edit_well(project_id: str, index: int, payload: WellEdit) -> ProjectInfo:
+    with TABLE_LOCK, ANNOTATION_LOCK:
+        project = get_project(project_id)
+        rows = project.table.boreholes.copy()
+        if payload.previous is None:
+            if index != len(rows) or payload.well is None:
+                raise HTTPException(409, 'Таблица изменилась. Обновите её перед добавлением скважины.')
+            if len(rows) >= 1000:
+                raise HTTPException(422, 'Достигнут предел таблицы: 1000 скважин.')
+        elif not 0 <= index < len(rows) or rows[index] != payload.previous:
+            raise HTTPException(409, 'Скважина уже изменена. Обновите таблицу перед повторной правкой.')
+        well = payload.well
+        if well is None:
+            del rows[index]
+        else:
+            if well.mouth_elevation is None:
+                raise HTTPException(422, 'Укажите абсолютную отметку устья.')
+            if any(i != index and row.number == well.number for i, row in enumerate(rows)):
+                raise HTTPException(422, f'Скважина № {well.number} уже есть в таблице.')
+            for layer_index, layer in enumerate(well.layers, start=1):
+                if layer.bottom_elevation is None or not layer.description.strip():
+                    raise HTTPException(422, f'Слой {layer_index}: укажите отметку подошвы и описание породы.')
+            for label, interval in (('≥ 0,01%', well.uranium_001), ('< 0,01%', well.uranium_below_001)):
+                if interval.top is None and interval.bottom is None:
+                    continue
+                if interval.top is None or interval.bottom is None:
+                    raise HTTPException(422, f'Интервал {label}: укажите обе границы.')
+                if not 0 <= interval.top <= interval.bottom:
+                    raise HTTPException(422, f'Интервал {label}: верхняя глубина должна быть неотрицательной и не больше нижней.')
+            rows[index:index + 1] = [well]
+        sources = payload.layer_sources
+        previous = payload.previous
+        if sources is not None:
+            retained = [source for source in sources if source is not None]
+            old_count = len(previous.layers) if previous else 0
+            if (well is None or len(sources) != len(well.layers) or retained != sorted(set(retained))
+                    or any(not 0 <= source < old_count for source in retained)):
+                raise HTTPException(422, 'Список слоёв изменился. Проверьте порядок слоёв и сохраните заново.')
+        project.table = TableData(boreholes=rows)
+        try:
+            if (previous and well and sources is not None and previous.number == well.number
+                    and sources != list(range(len(previous.layers)))):
+                store.save_project_with_layer_remap(project, previous, well, sources)
+            else:
+                store.save_project(project)
+        except OSError as error:
+            raise HTTPException(503, 'Не удалось записать изменения. Повторите сохранение.') from error
     return project
 
 

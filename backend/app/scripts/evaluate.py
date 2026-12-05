@@ -3,15 +3,15 @@
 import argparse
 import json
 from html import escape
-from math import sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from ..evaluation.annotation import Annotation
+from ..evaluation.geometry import SheetDatum, check_geometry, check_sheet_datum, summarize_geometry
 from ..evaluation.metrics import evaluate
 from ..export_xlsx import read_workbook
-from ..geometry import annotation_from_ocr, calibrate
+from ..geometry import annotation_from_ocr
 from ..models import TableData
 from ..pipeline import run_with_evidence
 
@@ -21,7 +21,7 @@ def dataset_entries(root: Path) -> list[dict]:
     if manifest.exists():
         groups = json.loads(manifest.read_text(encoding='utf-8'))['directories']
         return [dict(sheet, image=folder / sheet['image'], reference=folder / sheet['reference'],
-                     legend=group.get('legend'))
+                      legend=group.get('legend'), anchors=folder / sheet['anchors'] if 'anchors' in sheet else None)
                 for group in groups for folder in [root / group['path']] for sheet in group['sheets']]
     entries = []
     for image in sorted(root.iterdir()):
@@ -51,7 +51,7 @@ def evaluate_dataset(root: Path) -> tuple[dict, float]:
     entries = dataset_entries(root)
     if not entries:
         raise ValueError('Не найдено пар «изображение + эталон»')
-    samples, sheets, geometry_checks = [], [], []
+    samples, sheets, geometry_checks, datum_checks = [], [], [], []
     started = perf_counter()
     with TemporaryDirectory() as temporary:
         for entry in entries:
@@ -73,21 +73,23 @@ def evaluate_dataset(root: Path) -> tuple[dict, float]:
             image_name = image.relative_to(root).as_posix()
             sheets.append({'image': image_name, 'page': page,
                            'reference': reference_path.relative_to(root).as_posix(), 'legend': entry.get('legend')})
-            anchors = annotation_from_ocr(evidence, page)
-            calibrated = {well.number: well for well in calibrate(anchors, reference).wells} if anchors else {}
-            for row in reference.boreholes:
-                well = calibrated.get(row.number)
-                geometry_checks.append({'image': image_name, 'page': page, 'number': row.number,
-                                        'm_per_px': well.m_per_px if well else None,
-                                        'water_residual_m': well.water_residual_m if well else None})
+            reviewed_path = entry.get('anchors')
+            reviewed = Annotation.model_validate_json(reviewed_path.read_text(encoding='utf-8')) if reviewed_path else None
+            for row in check_geometry(reference, annotation_from_ocr(evidence, page), reviewed):
+                geometry_checks.append({**row, 'image': image_name, 'page': page,
+                                        'raster_width': evidence['width'], 'raster_height': evidence['height'],
+                                        'label_evidence': evidence.get('well_labels', {}).get(row['number'])})
+            if 'datum' in entry:
+                datum = SheetDatum.model_validate(entry['datum'])
+                if (datum.width, datum.height) != (evidence['width'], evidence['height']):
+                    raise ValueError(f'{image}: горизонт задан для другого размера растра')
+                datum_checks.append({'image': image_name, 'page': page, **datum.model_dump(),
+                                     'm_per_px': datum.m_per_px, 'wells': check_sheet_datum(datum, reference, reviewed)})
     report = evaluate(samples)
     report['sheets'] = sheets
     report['extractor'] = 'ocr-baseline'
-    residuals = [well['water_residual_m'] for well in geometry_checks if well['water_residual_m'] is not None]
-    report['geometry'] = {'tolerance_m': .5, 'reference_wells': len(geometry_checks), 'checked_wells': len(residuals),
-                          'within_tolerance': sum(abs(value) <= .5 for value in residuals),
-                          'rms_m': sqrt(sum(value ** 2 for value in residuals) / len(residuals)) if residuals else None,
-                          'wells': geometry_checks}
+    report['geometry'] = summarize_geometry(geometry_checks)
+    report['geometry']['sheet_datums'] = datum_checks
     report['not_implemented'] = ['lithology', 'boundaries', 'ore']
     return report, perf_counter() - started
 
@@ -97,19 +99,61 @@ def write_report(report: dict, output: Path) -> None:
     text = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2)
     (output / 'report.json').write_text(text + '\n', encoding='utf-8')
     lithology = report['lithology']
+    well_numbers = report['well_numbers']
     rows = ''.join(f'<tr><th>{escape(name)}</th><td>{count["reference"]}</td>'
                    f'<td>{count["predicted"]}</td><td>{count["top1"]}</td><td>{count["top3"]}</td></tr>'
                    for name, count in sorted(lithology['by_class'].items()))
     score = report['characters']['score']
     characters = 'не проверено' if score is None else f'{score:.2%}'
     geometry = report['geometry']
+
+    def meters(value: float | None) -> str:
+        return '—' if value is None else f'{value:.3f}'.replace('.', ',')
+
+    geometry_rows = []
+    for well in geometry['wells']:
+        passed = well['within_tolerance']
+        result = 'не проверено' if passed is None else 'в допуске' if passed else 'выше допуска'
+        distances = ' / '.join(meters(well['anchor_distance_px'].get(key)) for key in ('mouth', 'bottom', 'water'))
+        geometry_rows.append(
+            f'<tr><td>{escape(well["image"])}, стр. {well["page"]}</td><th>{escape(well["number"])}</th>'
+            f'<td>{escape(well["water_depth_label"] or "—")}</td>'
+            f'<td>{meters(well["water_depth_image_m"])}</td><td>{meters(well["water_depth_reference_m"])}</td>'
+            f'<td>{meters(well["water_residual_m"])}</td><td>{meters(well["reviewed_water_residual_m"])}</td>'
+            f'<td>{meters(well["water_vertical_offset_px"])}</td><td>{distances}</td><td>{result}</td></tr>')
+    acceptance = 'пройдена' if geometry['acceptance_passed'] else 'не пройдена'
+    datum_sections = []
+    for datum in geometry['sheet_datums']:
+        datum_rows = ''.join(
+            f'<tr><th>{escape(well["number"])}</th><td>{meters(well["water_y"])}</td>'
+            f'<td>{meters(well["water_elevation_datum_m"])}</td><td>{meters(well["water_elevation_reference_m"])}</td>'
+            f'<td>{meters(well["datum_minus_reference_m"])}</td></tr>' for well in datum['wells'])
+        datum_sections.append(
+            f'<h2>Контроль по горизонту листа: {escape(datum["image"])}, стр. {datum["page"]}</h2>'
+            f'<p>Горизонт {meters(datum["elevation_m"])} м на Y={datum["y"]:g} px; '
+            f'линейка {datum["scale_length_m"]:g} м между X={datum["scale_start_x"]:g} и {datum["scale_end_x"]:g} px. '
+            'Пересчёт использует единый масштаб листа и ручные точки видимой линии воды. '
+            'Он не использует устье и забой и не входит в автоматическую приёмку.</p>'
+            '<table><thead><tr><th>Скважина</th><th>Вода Y, px</th><th>Отметка по горизонту, м</th>'
+            '<th>Отметка по XLSX / эталону, м</th><th>Горизонт − эталон, м</th></tr></thead>'
+            f'<tbody>{datum_rows}</tbody></table>')
     (output / 'report.html').write_text(
         '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оценка извлечения</title>'
         '<style>body{font:16px system-ui;margin:2rem;max-width:76rem}th,td{text-align:left;padding:.35rem}'
         'table{border-collapse:collapse}tr{border-bottom:1px solid #ddd}</style>'
-        f'<h1>Оценка базового OCR</h1><p>Числовые символы: {characters}.</p>'
+        f'<h1>Оценка базового OCR</h1><p>Числовые символы в номере, устье и отметке воды: {characters}.</p>'
+        f'<p>Совпали номера {well_numbers["matched"]} из {well_numbers["reference"]} эталонных скважин; '
+        f'строк предложено: {well_numbers["predicted"]}.</p>'
         f'<p>Автоматическая геометрия, контроль по воде: {geometry["within_tolerance"]} из '
-        f'{geometry["reference_wells"]} скважин в допуске ±0,5 м; проверено {geometry["checked_wells"]}.</p>'
+        f'{geometry["reference_wells"]} скважин в допуске ±0,5 м; проверено {geometry["checked_wells"]}. '
+        f'Общий RMS: {meters(geometry["rms_m"])} м. Приёмка по воде {acceptance}.</p>'
+        '<table><thead><tr><th>Лист</th><th>Скважина</th><th>Подпись воды (OCR), м</th><th>Глубина воды по растру, м</th>'
+        '<th>Глубина по эталону, м</th><th>Разность (эталон − OCR), м</th>'
+        '<th>Разность (эталон − ручные якоря), м</th><th>Смещение линии воды от проекции эталона (вниз +), px</th>'
+        '<th>Расстояние между якорями: устье / забой / вода, px</th>'
+        '<th>Проверка OCR</th></tr></thead>'
+        f'<tbody>{"".join(geometry_rows)}</tbody></table>'
+        f'{"".join(datum_sections)}'
         f'<p>Классы литологии: {lithology["predicted_classes"]} извлечено, '
         f'{lithology["reference_classes"]} в эталоне.</p>'
         '<p>Литология, границы и оруднение: алгоритмы не реализованы; '

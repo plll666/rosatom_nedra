@@ -8,11 +8,27 @@ from backend.app.evaluation.annotation import Annotation
 from backend.app.evaluation.metrics import compare_boundaries, edit_counts, evaluate
 from backend.app.export_xlsx import export_to_bytes, read_workbook
 from backend.app.models import Borehole, Layer, TableData, UraniumInterval
+from backend.app.scripts.evaluate_headings import check_water_marks
 
 SAMPLE = Path(__file__).resolve().parents[1] / 'app' / 'sample' / 'Разрез_1.xlsx'
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_water_mark_check_counts_misplaced_and_unexpected_marks(self):
+        raster = {'width': 100, 'height': 100}
+        truth = {'water_raster': raster, 'wells': [
+            {'number': '100', 'water_y': 15}, {'number': '200', 'water_y': 60},
+            {'number': '300', 'water_y': None}, {'number': '400', 'water_y': 22},
+        ]}
+        evidence = {**raster, 'anchors': [
+            {'number': '100', 'water': {'y': 18}}, {'number': '200', 'water': {'y': 56}},
+            {'number': '300', 'water': {'y': 30}}, {'number': '500', 'water': {'y': 22}},
+        ]}
+        report = check_water_marks(truth, evidence)
+        self.assertEqual((report['matched'], report['false_positives'], report['false_negatives']), (1, 3, 2))
+        self.assertEqual(report['precision'], .25)
+        self.assertEqual(report['recall'], 1 / 3)
+
     def test_edit_counts(self):
         self.assertEqual(edit_counts('123', '193'), (1, 0, 0))
         self.assertEqual(edit_counts('123', '12'), (0, 1, 0))
@@ -58,5 +74,31 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual(sheet['A2'].value, '0321')
             self.assertEqual(sheet['E2'].data_type, 's')
             self.assertEqual((sheet['AP2'].value, sheet['AQ2'].value), (2, 3))
+        finally:
+            output.close()
+
+    def test_export_flags_missing_values_and_keeps_unused_pairs_optional(self):
+        table = TableData(boreholes=[
+            Borehole(number='321', water_elevation=0, layers=[Layer(description='Пески')],
+                     uranium_below_001=UraniumInterval(top=0)),
+            Borehole(number='322', mouth_elevation=100),
+        ])
+        output = load_workbook(export_to_bytes(table))
+        try:
+            sheet = output['Sheet1']
+            issues = output['Проверка']
+            self.assertEqual(sheet.freeze_panes, 'D2')
+            self.assertTrue(sheet['C1'].alignment.wrap_text)
+            self.assertGreater(sheet.row_dimensions[1].height, 42)
+            self.assertEqual(sheet['C2'].value, 0)
+            self.assertIsNone(sheet['B2'].value)
+            warned = {cell.coordinate for row in sheet.iter_rows(min_row=2) for cell in row if cell.comment}
+            self.assertEqual(warned, {'B2', 'D2', 'AQ2', 'C3', 'D3', 'E3'})
+            self.assertEqual({cell.value for (cell,) in issues.iter_rows(min_row=4, min_col=3, max_col=3)}, warned)
+            self.assertEqual(issues['C4'].hyperlink.location, 'Sheet1!B2')
+            self.assertIn('Sheet1!B2', issues['D4'].value)
+            self.assertEqual(sheet.conditional_formatting['D2:E2'][0].formula, ['LEN(TRIM(D2&""))=0'])
+            self.assertEqual(sheet.conditional_formatting['AN2:AN3'][0].formula,
+                             ['AND(LEN(TRIM(AN2&""))=0,NOT(LEN(TRIM(AO2&""))=0))'])
         finally:
             output.close()
