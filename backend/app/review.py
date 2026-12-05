@@ -48,7 +48,7 @@ def review_table(table: TableData, annotation: Annotation | None = None,
                 flag(f'layer-{layer_index}', f'Слой {layer_index}: подошва ниже забоя.')
             upper = bottom
 
-        for field, label in zip(ORE_FIELDS, ore_labels(well.ore_legend or legend)):
+        for field, label in zip(ORE_FIELDS, ore_labels(legend)):
             interval = getattr(well, field)
             top, bottom = interval.top, interval.bottom
             if top is not None and bottom is not None and not 0 <= top < bottom:

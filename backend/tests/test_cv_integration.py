@@ -104,7 +104,6 @@ def test_worker_passes_selected_legend_and_classifier(tmp_path, monkeypatch):
     calls = {}
     marker = object()
     monkeypatch.setattr(cv_worker, 'RapidOCR', lambda **kwargs: marker)
-    monkeypatch.setattr(cv_worker, 'read_labels', lambda image, engine: [])
     monkeypatch.setattr(cv_worker, 'load_catalog', lambda path: {'legend_id': path.parent.name})
 
     def document(image, engine, **kwargs):

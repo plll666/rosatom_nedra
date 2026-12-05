@@ -41,28 +41,8 @@ def contour_colors(image: np.ndarray, well: AnnotatedWell, interval: tuple[float
     return colors
 
 
-def identify_ore_legend(proposals: dict[str, list[dict]], labels: list[Label]) -> OreLegend | None:
-    intervals = [item for items in proposals.values() for item in items]
-    if not intervals:
-        return None
-    metro_conflicts = [item for item in intervals
-                       if (item['color'] == 'red') != (item['metre_percent'] >= .075)]
-    explicit_metro_threshold = any('метропроцент' in label.text.casefold()
-                                   and re.search(r'0[.,]075\b', label.text) for label in labels)
-    if explicit_metro_threshold:
-        return 'annex-66'
-    # Зелёные интервалы с содержанием ≥0,01% и малым метропроцентом отличают приложение 66.
-    metro_support = any(item['color'] == 'green' and item['grade'] >= .01
-                        and item['metre_percent'] < .075 for item in intervals)
-    if metro_conflicts and not metro_support:
-        return 'annex-10'
-    if not metro_conflicts and metro_support and len(intervals) >= 2:
-        return 'annex-66'
-    return None
-
-
 def extract_ore(image: np.ndarray, labels: list[Label], table: TableData, anchors: list[AnnotatedWell],
-                units: dict[str, int], legend: OreLegend | None = None) -> tuple[dict[str, list[dict]], OreLegend | None]:
+                units: dict[str, int], legend: OreLegend | None) -> dict[str, list[dict]]:
     proposals: dict[str, list[dict]] = {}
     for label in labels:
         match = INTERVAL_LABEL.fullmatch(label.text)
@@ -86,26 +66,26 @@ def extract_ore(image: np.ndarray, labels: list[Label], table: TableData, anchor
             continue
 
         number, color = candidates[0]
+        expected_color = None
+        if legend == 'annex-10':
+            # В подписи указано среднее содержание, а цвет кодирует бортовое.
+            expected_color = color
+        elif legend == 'annex-66':
+            expected_color = 'red' if metre_percent >= .075 else 'green'
+        field = ('uranium_001' if color == 'red' else 'uranium_below_001') if expected_color == color else None
         proposal = {'top': top, 'bottom': bottom, 'thickness': thickness, 'grade': grade,
-                    'metre_percent': metre_percent, 'color': color, 'field': None, 'filled': False,
+                    'metre_percent': metre_percent, 'color': color, 'field': field, 'filled': False,
                     'text': label.text, 'confidence': label.confidence,
                     'bbox': [label.left, label.top, label.right, label.bottom]}
         group = proposals.setdefault(number, [])
         if not any((item['top'], item['bottom'], item['color']) == (top, bottom, color) for item in group):
             group.append(proposal)
 
-    legend = legend or identify_ore_legend(proposals, labels)
     for row in table.boreholes:
-        row.ore_legend = legend
-        options = proposals.get(row.number, [])
-        for item in options:
-            is_red = item['color'] == 'red'
-            if legend == 'annex-10' or (legend == 'annex-66' and is_red == (item['metre_percent'] >= .075)):
-                item['field'] = ORE_FIELDS[0 if is_red else 1]
         for field in ORE_FIELDS:
-            matching = [item for item in options if item['field'] == field]
-            if len(matching) == 1:
-                item = matching[0]
+            options = [item for item in proposals.get(row.number, []) if item['field'] == field]
+            if len(options) == 1:
+                item = options[0]
                 setattr(row, field, UraniumInterval(top=item['top'], bottom=item['bottom']))
                 item['filled'] = True
-    return proposals, legend
+    return proposals

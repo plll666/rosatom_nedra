@@ -10,10 +10,9 @@ import logging
 import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, Lock
-from time import monotonic
 from typing import Literal
 from urllib.parse import quote
 
@@ -39,10 +38,9 @@ from .evaluation.geometry import check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
 from .geometry import LithologySuggestion, PageGeometry, annotation_from_ocr, calibrate
 from .export_xlsx import export_to_bytes, read_workbook
-from .models import Borehole, Drawing, LogEntry, ProcessResult, ProjectInfo, ProjectState, TableData
+from .models import Borehole, LogEntry, OreLegend, ProcessResult, ProjectInfo, TableData
 from .ore import ore_labels
 from .pipeline import ExtractionCancelled, run_with_evidence
-from .pdf_drawings import page_drawings
 from .review import review_table
 from . import store
 
@@ -95,18 +93,13 @@ def legend_image(source: str) -> FileResponse:
     return FileResponse(Path(__file__).with_name('legend_images') / f'{source}.png', media_type='image/png')
 
 
-def render_pdf_page(sheet: pymupdf.Page, preview: Path, area: tuple[float, float, float, float] | None = None) -> None:
-    width, height = sheet.rect.width, sheet.rect.height
-    clip = pymupdf.Rect(area[0] * width, area[1] * height, area[2] * width, area[3] * height) if area else sheet.rect
-    scale = min(PDF_RASTER_DPI / 72, 5200 / max(clip.width, clip.height))
-    sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip, alpha=False).save(preview)
-
-
 def render_pdf(source: Path, preview: Path, page: int) -> int:
     with PDF_LOCK, pymupdf.open(source) as doc:
         if doc.needs_pass or not 1 <= page <= doc.page_count:
-            raise ValueError('Недоступная страница PDF')
-        render_pdf_page(doc[page - 1], preview)
+            raise ValueError("Недоступная страница PDF")
+        sheet = doc[page - 1]
+        scale = min(PDF_RASTER_DPI / 72, 5200 / max(sheet.rect.width, sheet.rect.height))
+        sheet.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False).save(preview)
         return doc.page_count
 
 
@@ -131,17 +124,11 @@ def create_project(file: UploadFile = File(...)) -> ProjectInfo:
     preview = store.upload_path(stored_name)
     source = store.upload_path(f"{project_id}{suffix}")
     page_count = 1
-    drawings = [Drawing(source_page=1)]
     try:
         if is_pdf:
             with source.open("wb") as target:
                 shutil.copyfileobj(file.file, target)
-            with PDF_LOCK, pymupdf.open(source) as doc:
-                if doc.needs_pass or not doc.page_count:
-                    raise ValueError('Недоступный PDF')
-                page_count = doc.page_count
-                drawings = [drawing for sheet in doc for drawing in page_drawings(sheet)]
-                render_pdf_page(doc[0], preview)
+            page_count = render_pdf(source, preview, 1)
         else:
             with Image.open(file.file, formats=list(IMAGE_FORMATS)) as image:
                 preview_image = ImageOps.exif_transpose(image)
@@ -154,14 +141,11 @@ def create_project(file: UploadFile = File(...)) -> ProjectInfo:
         preview.unlink(missing_ok=True)
         source.unlink(missing_ok=True)
         raise HTTPException(400, "Не удалось прочитать файл. Проверьте формат и целостность.") from error
-    project = ProjectState(
+    project = ProjectInfo(
         id=project_id,
         file_name=original_name,
         image_url=f"/api/uploads/{stored_name}",
         page_count=page_count,
-        pdf=is_pdf,
-        drawings=drawings,
-        drawing_tables={},
     )
     store.save_project(project)
     return project
@@ -169,9 +153,8 @@ def create_project(file: UploadFile = File(...)) -> ProjectInfo:
 
 @app.post("/api/sample", response_model=ProjectInfo)
 def open_sample() -> ProjectInfo:
-    project = ProjectState(id=store.new_id(), file_name="Разрез_1.jpg", image_url="/api/sample/image",
-                           table=read_workbook(SAMPLE_DIR / "Разрез_1.xlsx"), demo=True,
-                           drawings=[Drawing(source_page=1)], drawing_tables={})
+    project = ProjectInfo(id=store.new_id(), file_name="Разрез_1.jpg", image_url="/api/sample/image",
+                          table=read_workbook(SAMPLE_DIR / "Разрез_1.xlsx"), demo=True)
     store.save_project(project)
     return project
 
@@ -183,82 +166,34 @@ def sample_image() -> FileResponse:
 
 @app.get("/api/projects/{project_id}/pages/{page}")
 def get_page(project_id: str, page: int) -> FileResponse:
-    return FileResponse(page_image(load_project(project_id), page))
-
-
-def pdf_preview(project: ProjectInfo, drawing: Drawing, preview_name: str) -> Path:
-    if drawing.source_page == 1 and drawing.area is None:
-        return store.upload_path(f'{project.id}.png')
-    preview = store.upload_path(preview_name)
-    with PDF_LOCK:
-        if not preview.exists():
-            temporary = preview.with_name(f'{store.new_id()}.png')
-            try:
-                with pymupdf.open(store.upload_path(f'{project.id}.pdf')) as doc:
-                    render_pdf_page(doc[drawing.source_page - 1], temporary, drawing.area)
-                temporary.replace(preview)
-            finally:
-                temporary.unlink(missing_ok=True)
-    return preview
-
-
-def check_source_page(project: ProjectInfo, page: int) -> None:
-    if not project.pdf or not 1 <= page <= project.page_count:
-        raise HTTPException(404, 'Страница PDF не найдена')
-
-
-@app.get('/api/projects/{project_id}/source-pages/{page}')
-def get_source_page(project_id: str, page: int) -> FileResponse:
-    project = load_project(project_id)
-    check_source_page(project, page)
-    return FileResponse(pdf_preview(project, Drawing(source_page=page), f'{project.id}-page-{page}.png'))
-
-
-@app.post('/api/projects/{project_id}/drawings', status_code=201, response_model=ProjectInfo)
-def add_drawing(project_id: str, payload: Drawing) -> ProjectInfo:
-    area = payload.area
-    if area is None or not all(0 <= value <= 1 for value in area) or area[2] - area[0] < .01 or area[3] - area[1] < .01:
-        raise HTTPException(422, 'Выберите прямоугольник внутри страницы шириной и высотой от 1%.')
-    with TABLE_LOCK:
-        project = load_project(project_id)
-        check_source_page(project, payload.source_page)
-        if payload not in project.drawings:
-            if sum(drawing.source_page == payload.source_page for drawing in project.drawings) >= 64:
-                raise HTTPException(422, 'Достигнут предел изображений на странице.')
-            project.drawings.append(payload)
-            store.save_project(project)
-        return project_view(project, project.drawings.index(payload) + 1)
+    project = get_project(project_id)
+    if not 2 <= page <= project.page_count:
+        raise HTTPException(404, "Страница не найдена")
+    preview = store.upload_path(f"{project.id}-page-{page}.png")
+    # Сериализуем работу MuPDF и публикуем только полностью готовое изображение.
+    temporary = preview.with_name(f"{store.new_id()}.png")
+    if not preview.exists():
+        try:
+            render_pdf(store.upload_path(f"{project.id}.pdf"), temporary, page)
+            temporary.replace(preview)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return FileResponse(preview, media_type="image/png")
 
 
 @app.get("/api/projects/{project_id}", response_model=ProjectInfo)
-def get_project(project_id: str, page: int = 1) -> ProjectInfo:
-    return project_view(load_project(project_id), page)
-
-
-def load_project(project_id: str) -> ProjectState:
+def get_project(project_id: str) -> ProjectInfo:
     project = store.load_project(project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Проект не найден")
     return project
 
 
-def check_drawing(project: ProjectInfo, page: int) -> None:
-    if not 1 <= page <= len(project.drawings):
-        raise HTTPException(404, 'Изображение не найдено')
-
-
-def project_view(project: ProjectState, page: int) -> ProjectInfo:
-    check_drawing(project, page)
-    return project.model_copy(update={'table': project.table_for(page)})
-
-
 def page_image(project: ProjectInfo, page: int) -> Path:
-    check_drawing(project, page)
-    if project.pdf:
-        drawing = project.drawings[page - 1]
-        preview_name = (f'{project.id}-drawing-{page}.png' if drawing.area is not None else
-                        f'{project.id}-page-{drawing.source_page}.png')
-        return pdf_preview(project, drawing, preview_name)
+    if not 1 <= page <= project.page_count:
+        raise HTTPException(404, "Страница не найдена")
+    if page > 1:
+        return Path(get_page(project.id, page).path)
     if project.demo:
         return SAMPLE_DIR / "Разрез_1.jpg"
     return UPLOAD_DIR / Path(project.image_url).name
@@ -278,29 +213,30 @@ def project_annotation(project: ProjectInfo, page: int) -> Annotation | None:
 
 @app.get('/api/projects/{project_id}/review')
 def get_review(project_id: str, page: int = 1) -> dict:
-    project = get_project(project_id, page)
+    project = get_project(project_id)
+    if not 1 <= page <= project.page_count:
+        raise HTTPException(404, 'Страница не найдена')
     issues = review_table(project.table, project_annotation(project, page), project.ore_legend)
     path = store.annotations_path(project, page).with_name(f'ocr-{page}.json')
-    legend = project.ore_legend
     if path.is_file():
-        evidence = json.loads(path.read_text(encoding='utf-8'))
-        legend = evidence.get('ore_legend') or legend
-        proposals = evidence.get('ore_proposals', {})
+        proposals = json.loads(path.read_text(encoding='utf-8')).get('ore_proposals', {})
         for index, row in enumerate(project.table.boreholes):
             for item in proposals.get(row.number, []):
                 if item['filled']:
                     continue
                 top, bottom = item['top'], item['bottom']
                 reason = ('несколько интервалов одного порога' if item['field'] else
-                          'порог по подписи и цвету не подтверждён')
+                          'порог по подписи и цвету не подтверждён' if project.ore_legend else 'легенда не выбрана')
                 issues.append({'index': index, 'number': row.number, 'field': 'ore_proposal',
                                'message': f'Оруднение {top:g}–{bottom:g} м от устья: {reason}.'})
-    return {'issues': issues, 'ore_legend': legend}
+    return {'issues': issues}
 
 
 @app.get('/api/projects/{project_id}/geometry', response_model=PageGeometry | None)
 def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
-    project = get_project(project_id, page)
+    project = get_project(project_id)
+    if not 1 <= page <= project.page_count:
+        raise HTTPException(404, 'Страница не найдена')
     annotation = project_annotation(project, page)
     if annotation is None:
         return None
@@ -333,7 +269,9 @@ def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
 
 @app.get('/api/projects/{project_id}/evaluation')
 def get_evaluation(project_id: str, page: int = 1) -> dict:
-    project = get_project(project_id, page)
+    project = get_project(project_id)
+    if not 1 <= page <= project.page_count:
+        raise HTTPException(404, 'Страница не найдена')
     annotation = project_annotation(project, page)
     if annotation is None or annotation.reference is None:
         return {'page': page, 'metrics': None, 'reason': 'Нет сохранённого эталона страницы'}
@@ -359,13 +297,13 @@ class LayerPlacement(TableLayerPoint):
 
 @app.put('/api/projects/{project_id}/layer-point')
 def save_layer_point(project_id: str, payload: LayerPlacement, page: int = 1) -> dict:
-    project = get_project(project_id, page)
+    project = get_project(project_id)
     with Image.open(page_image(project, page)) as image:
         width, height = image.size
     if payload.x >= width or payload.y >= height:
         raise HTTPException(422, 'Точка выходит за границы чертежа')
     with TABLE_LOCK, ANNOTATION_LOCK:
-        project = get_project(project_id, page)
+        project = get_project(project_id)
         rows = [well for well in project.table.boreholes if well.number == payload.number]
         if (len(rows) != 1 or payload.index >= len(rows[0].layers)
                 or rows[0].layers[payload.index].bottom_elevation != payload.elevation):
@@ -384,42 +322,40 @@ def save_layer_point(project_id: str, payload: LayerPlacement, page: int = 1) ->
     return {'saved': True}
 
 
-LithologyLegend = Literal['appendix-10', 'appendix-23', 'appendix-66']
-
-
 class ExtractionStatus(BaseModel):
     id: str
     page: int
+    started_at: datetime
+    finished_at: datetime | None = None
     state: Literal['queued', 'running', 'done', 'cancelled', 'failed'] = 'queued'
     stage: str = 'queued'
     auto_lithology: bool
-    lithology_legend: LithologyLegend | None = None
+    ore_legend: OreLegend | None = None
+    lithology_legend: Literal['appendix-10', 'appendix-23', 'appendix-66'] | None = None
+    passes: list[dict] = Field(default_factory=list)
     logs: list[LogEntry] = Field(default_factory=list)
     error: str | None = None
     error_status: int | None = None
 
 
 ACTIVE_EXTRACTIONS: dict[str, tuple[ExtractionStatus, Event]] = {}
-EXTRACTION_RESULTS: dict[tuple[str, str], tuple[float, ExtractionStatus]] = {}
 
 
-def expire_extraction_results() -> None:
-    now = monotonic()
-    for key, (expires, _) in list(EXTRACTION_RESULTS.items()):
-        if expires <= now:
-            del EXTRACTION_RESULTS[key]
+def extraction_path(project: ProjectInfo, job_id: str) -> Path:
+    return store.annotations_path(project, 1).parent / 'extractions' / f'{job_id}.json'
 
 
 def finish_extraction(project: ProjectInfo, status: ExtractionStatus) -> None:
-    ACTIVE_EXTRACTIONS.pop(project.id, None)
-    # Даём клиенту получить итог запроса прогресса после выхода рабочего процесса.
-    expire_extraction_results()
-    if len(EXTRACTION_RESULTS) >= 64:
-        del EXTRACTION_RESULTS[next(iter(EXTRACTION_RESULTS))]
-    EXTRACTION_RESULTS[project.id, status.id] = (monotonic() + 120, status)
+    status.finished_at = datetime.now(timezone.utc)
+    try:
+        store.write_json(extraction_path(project, status.id), status.model_dump_json(indent=2))
+    except OSError:
+        LOGGER.exception('Could not save extraction history %s', status.id)
+    finally:
+        ACTIVE_EXTRACTIONS.pop(project.id, None)
 
 
-def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: Event) -> ProcessResult | None:
+def run_extraction(project: ProjectInfo, revision: int, status: ExtractionStatus, cancelled: Event) -> ProcessResult | None:
     def update(stage: str) -> None:
         with EXTRACTION_LOCK:
             if cancelled.is_set():
@@ -431,28 +367,28 @@ def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: E
         update('raster')
         image = page_image(project, status.page)
         table, logs, evidence = run_with_evidence(image, auto_lithology=status.auto_lithology,
-                                                 cancelled=cancelled, progress=update,
+                                                 cancelled=cancelled, progress=update, ore_legend=status.ore_legend,
                                                  lithology_legend=status.lithology_legend)
         with EXTRACTION_LOCK, TABLE_LOCK:
             if cancelled.is_set():
                 raise ExtractionCancelled
-            latest = load_project(project.id)
-            current = latest.table_for(status.page)
-            if current != project.table_for(status.page):
+            latest = get_project(project.id)
+            if store.project_revision(latest) != revision:
                 raise HTTPException(409, 'Таблица изменилась во время распознавания. Ручные правки сохранены.')
-            rows = current.boreholes + table.boreholes
+            rows = latest.table.boreholes + table.boreholes
             if len({well.number for well in rows}) != len(rows):
-                raise HTTPException(409, 'На изображении есть номера скважин, уже внесённые в его таблицу. Существующие строки сохранены.')
+                raise HTTPException(409, 'На странице есть номера скважин, уже внесённые в таблицу. Существующие строки сохранены.')
             if len(rows) > 1000:
                 raise HTTPException(422, 'Достигнут предел таблицы: 1000 скважин.')
             path = store.annotations_path(latest, status.page).with_name(f'ocr-{status.page}.json')
             payload = json.dumps(evidence, ensure_ascii=False, indent=2)
+            store.write_json(extraction_path(latest, status.id).with_suffix('.evidence.json'), payload)
             previous = path.read_text(encoding='utf-8') if path.is_file() else None
             store.write_json(path, payload)
-            result = TableData(boreholes=rows)
-            latest.set_table(status.page, result)
+            latest.table = TableData(boreholes=rows)
             if table.boreholes:
                 latest.extracted_pages.append(status.page)
+            latest.ore_legend = status.ore_legend
             try:
                 store.save_project(latest)
             except OSError:
@@ -464,11 +400,12 @@ def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: E
             status.state = 'done'
             status.stage = 'done'
             status.logs = logs
+            status.passes = evidence.get('passes', [])
             finish_extraction(project, status)
-        return ProcessResult(table=result, logs=logs)
+        return ProcessResult(table=latest.table, logs=logs)
     except Exception as error:
         with EXTRACTION_LOCK:
-            if status.state == 'cancelled':
+            if status.finished_at is not None:
                 return None
             if isinstance(error, ExtractionCancelled) or cancelled.is_set():
                 status.state = 'cancelled'
@@ -483,21 +420,29 @@ def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: E
         return None
 
 
-def queue_extraction(project_id: str, page: int, auto_lithology: bool, lithology_legend: LithologyLegend | None):
+def queue_extraction(project_id: str, page: int, auto_lithology: bool, ore_legend: OreLegend | None, lithology_legend: str | None = None):
     with EXTRACTION_LOCK, TABLE_LOCK:
-        project = load_project(project_id)
-        check_drawing(project, page)
+        project = get_project(project_id)
+        if not 1 <= page <= project.page_count:
+            raise HTTPException(404, 'Страница не найдена')
         if project.demo or page in project.extracted_pages:
-            raise HTTPException(409, 'Изображение уже распознано')
+            raise HTTPException(409, 'Страница уже внесена в таблицу')
+        if project.table.boreholes and ore_legend != project.ore_legend:
+            if ore_legend is not None:
+                raise HTTPException(409, 'Для всех страниц одной таблицы используется одна легенда оруднения.')
+            ore_legend = project.ore_legend
         if project_id in ACTIVE_EXTRACTIONS:
             raise HTTPException(409, 'Этот проект уже обрабатывается')
         if len(ACTIVE_EXTRACTIONS) >= 16:
             raise HTTPException(503, 'Очередь распознавания заполнена. Повторите попытку позже.')
         status = ExtractionStatus(id=store.new_id(), page=page, auto_lithology=auto_lithology,
+                                  started_at=datetime.now(timezone.utc), ore_legend=ore_legend,
                                   lithology_legend=lithology_legend)
+        revision = store.project_revision(project)
+        store.write_json(extraction_path(project, status.id), status.model_dump_json(indent=2))
         cancelled = Event()
         ACTIVE_EXTRACTIONS[project_id] = (status, cancelled)
-        return status, EXTRACTION_WORKER.submit(run_extraction, project, status, cancelled)
+        return status, EXTRACTION_WORKER.submit(run_extraction, project, revision, status, cancelled)
 
 
 def extraction_status(project: ProjectInfo, job_id: str) -> ExtractionStatus:
@@ -506,19 +451,33 @@ def extraction_status(project: ProjectInfo, job_id: str) -> ExtractionStatus:
     active = ACTIVE_EXTRACTIONS.get(project.id)
     if active and active[0].id == job_id:
         return active[0].model_copy(deep=True)
-    expire_extraction_results()
-    result = EXTRACTION_RESULTS.get((project.id, job_id))
-    if result:
-        return result[1].model_copy(deep=True)
-    raise HTTPException(404, 'Попытка распознавания не найдена')
+    path = extraction_path(project, job_id)
+    if not path.is_file():
+        raise HTTPException(404, 'Попытка распознавания не найдена')
+    status = ExtractionStatus.model_validate_json(path.read_text(encoding='utf-8'))
+    if status.state in ('queued', 'running'):
+        status.state = 'failed'
+        status.error = 'Распознавание прервано перезапуском сервера.'
+        status.error_status = 503
+    return status
 
 
 @app.post('/api/projects/{project_id}/extract', status_code=202, response_model=ExtractionStatus)
 def extract_project(project_id: str, page: int = 1, auto_lithology: bool = True,
-                    lithology_legend: LithologyLegend | None = None) -> ExtractionStatus:
-    status, _ = queue_extraction(project_id, page, auto_lithology, lithology_legend)
+                    ore_legend: OreLegend | None = None,
+                    lithology_legend: Literal['appendix-10', 'appendix-23', 'appendix-66'] | None = None) -> ExtractionStatus:
+    status, _ = queue_extraction(project_id, page, auto_lithology, ore_legend, lithology_legend)
     with EXTRACTION_LOCK:
         return status.model_copy(deep=True)
+
+
+@app.get('/api/projects/{project_id}/extract', response_model=list[ExtractionStatus])
+def extraction_history(project_id: str) -> list[ExtractionStatus]:
+    project = get_project(project_id)
+    with EXTRACTION_LOCK:
+        ids = [path.stem for path in extraction_path(project, 'history').parent.glob('*.json')
+               if re.fullmatch(r'[a-f0-9]{12}', path.stem)]
+        return sorted((extraction_status(project, job_id) for job_id in ids), key=lambda item: item.started_at, reverse=True)
 
 
 @app.get('/api/projects/{project_id}/extract/{job_id}', response_model=ExtractionStatus)
@@ -546,8 +505,9 @@ def cancel_extraction(project_id: str, job_id: str) -> ExtractionStatus:
 
 @app.post('/api/projects/{project_id}/process', response_model=ProcessResult)
 def process_project(project_id: str, page: int = 1, auto_lithology: bool = True,
-                    lithology_legend: LithologyLegend | None = None) -> ProcessResult:
-    status, future = queue_extraction(project_id, page, auto_lithology, lithology_legend)
+                    ore_legend: OreLegend | None = None,
+                    lithology_legend: Literal['appendix-10', 'appendix-23', 'appendix-66'] | None = None) -> ProcessResult:
+    status, future = queue_extraction(project_id, page, auto_lithology, ore_legend, lithology_legend)
     result = future.result()
     if result is None:
         raise HTTPException(status.error_status or 409, status.error or 'Распознавание отменено.')
@@ -559,14 +519,13 @@ class TableUpdate(BaseModel):
 
 
 @app.put("/api/projects/{project_id}/table", response_model=ProjectInfo)
-def save_table(project_id: str, payload: TableUpdate, page: int = 1) -> ProjectInfo:
+def save_table(project_id: str, payload: TableUpdate) -> ProjectInfo:
     """Сохранение отредактированной таблицы (правки оператора)."""
     with TABLE_LOCK:
-        project = load_project(project_id)
-        check_drawing(project, page)
-        project.set_table(page, payload.table)
-        store.save_project(project)
-        return project_view(project, page)
+        project = store.update_table(project_id, payload.table)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Проект не найден")
+    return project
 
 
 class WellEdit(BaseModel):
@@ -576,11 +535,10 @@ class WellEdit(BaseModel):
 
 
 @app.put('/api/projects/{project_id}/wells/{index}', response_model=ProjectInfo)
-def edit_well(project_id: str, index: int, payload: WellEdit, page: int = 1) -> ProjectInfo:
+def edit_well(project_id: str, index: int, payload: WellEdit) -> ProjectInfo:
     with TABLE_LOCK, ANNOTATION_LOCK:
-        project = load_project(project_id)
-        check_drawing(project, page)
-        rows = project.table_for(page).boreholes.copy()
+        project = get_project(project_id)
+        rows = project.table.boreholes.copy()
         if payload.previous is None:
             if index != len(rows) or payload.well is None:
                 raise HTTPException(409, 'Таблица изменилась. Обновите её перед добавлением скважины.')
@@ -599,7 +557,7 @@ def edit_well(project_id: str, index: int, payload: WellEdit, page: int = 1) -> 
             for layer_index, layer in enumerate(well.layers, start=1):
                 if layer.bottom_elevation is None or not layer.description.strip():
                     raise HTTPException(422, f'Слой {layer_index}: укажите отметку подошвы и описание породы.')
-            for label, interval in zip(ore_labels(well.ore_legend or project.ore_legend), (well.uranium_001, well.uranium_below_001)):
+            for label, interval in zip(ore_labels(project.ore_legend), (well.uranium_001, well.uranium_below_001)):
                 if interval.top is None and interval.bottom is None:
                     continue
                 if interval.top is None or interval.bottom is None:
@@ -615,33 +573,53 @@ def edit_well(project_id: str, index: int, payload: WellEdit, page: int = 1) -> 
             if (well is None or len(sources) != len(well.layers) or retained != sorted(set(retained))
                     or any(not 0 <= source < old_count for source in retained)):
                 raise HTTPException(422, 'Список слоёв изменился. Проверьте порядок слоёв и сохраните заново.')
-        project.set_table(page, TableData(boreholes=rows))
+        project.table = TableData(boreholes=rows)
         try:
             if (previous and well and sources is not None and previous.number == well.number
                     and sources != list(range(len(previous.layers)))):
-                store.save_project_with_layer_remap(project, previous, well, sources, drawing=page)
+                store.save_project_with_layer_remap(project, previous, well, sources)
             else:
                 store.save_project(project)
         except OSError as error:
             raise HTTPException(503, 'Не удалось записать изменения. Повторите сохранение.') from error
-    return project_view(project, page)
+    return project
 
 
 @app.post("/api/projects/{project_id}/export")
-def export_project(project_id: str, page: int = 1) -> StreamingResponse:
+def export_project(project_id: str) -> StreamingResponse:
     """Экспорт в .XLSX по формату примера «Разрез_1.xlsx»."""
-    project = get_project(project_id, page)
+    project = store.load_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Проект не найден")
     if not project.table.boreholes:
         raise HTTPException(status_code=400, detail="Добавьте хотя бы одну скважину")
 
     buffer = export_to_bytes(project.table, ore_legend=project.ore_legend)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"Разрез_{project_id}_{page}_{stamp}.xlsx"
+    filename = f"Разрез_{project_id}_{stamp}.xlsx"
     return StreamingResponse(
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )
+
+
+@app.get('/api/projects/{project_id}/sidecar')
+def export_sidecar(project_id: str) -> StreamingResponse:
+    with TABLE_LOCK, ANNOTATION_LOCK:
+        project = get_project(project_id)
+        pages = {}
+        for page in range(1, project.page_count + 1):
+            annotation = project_annotation(project, page)
+            evidence_path = store.annotations_path(project, page).with_name(f'ocr-{page}.json')
+            evidence = json.loads(evidence_path.read_text(encoding='utf-8')) if evidence_path.is_file() else None
+            issues = get_review(project_id, page)['issues'] if annotation or evidence or page == 1 else []
+            if annotation is not None or evidence is not None or issues:
+                pages[page] = {'annotation': annotation.model_dump(mode='json') if annotation else None,
+                               'ocr': evidence, 'issues': issues}
+        payload = {'project': project.model_dump(mode='json'), 'pages': pages}
+    return StreamingResponse(iter([json.dumps(payload, ensure_ascii=False, indent=2)]), media_type='application/json',
+                             headers={'Content-Disposition': f'attachment; filename="section_{project_id}.json"'})
 
 
 @app.get("/api/uploads/{filename}")

@@ -34,7 +34,6 @@ class Borehole(BaseModel):
     layers: list[Layer] = Field(default_factory=list, max_length=18)
     uranium_001: UraniumInterval = Field(default_factory=UraniumInterval)
     uranium_below_001: UraniumInterval = Field(default_factory=UraniumInterval)
-    ore_legend: OreLegend | None = None
 
 
 class TableData(BaseModel):
@@ -56,11 +55,6 @@ class ProcessResult(BaseModel):
     logs: list[LogEntry] = Field(default_factory=list)
 
 
-class Drawing(BaseModel):
-    source_page: int
-    area: tuple[float, float, float, float] | None = None
-
-
 class ProjectInfo(BaseModel):
     """Открытый проект (загруженное изображение + таблица)."""
 
@@ -69,25 +63,6 @@ class ProjectInfo(BaseModel):
     image_url: str
     page_count: int = 1
     demo: bool = False
-    pdf: bool = False
-    drawings: list[Drawing] = Field(default_factory=list)
     ore_legend: OreLegend | None = None
     extracted_pages: list[int] = Field(default_factory=list)
     table: TableData = Field(default_factory=TableData)
-
-
-class ProjectState(ProjectInfo):
-    drawing_tables: dict[int, TableData] | None = None
-
-    def table_for(self, drawing: int) -> TableData:
-        if drawing == 1:
-            return self.table
-        return (self.drawing_tables or {}).get(drawing, TableData())
-
-    def set_table(self, drawing: int, table: TableData) -> None:
-        if drawing == 1:
-            self.table = table
-        else:
-            if self.drawing_tables is None:
-                self.drawing_tables = {}
-            self.drawing_tables[drawing] = table

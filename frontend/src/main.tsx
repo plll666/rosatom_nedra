@@ -9,23 +9,22 @@ import './style.css';
 type Interval = { top: number | null; bottom: number | null };
 type Layer = { bottom_elevation: number | null; description: string };
 type Well = { number: string; mouth_elevation: number | null; water_elevation: number | null;
-  layers: Layer[]; uranium_001: Interval; uranium_below_001: Interval; ore_legend?: OreLegend | null };
+  layers: Layer[]; uranium_001: Interval; uranium_below_001: Interval };
 type Table = { boreholes: Well[] };
 type WellField = 'number' | 'mouth' | 'water' | 'layerCount';
+type LithologyLegend = 'appendix-10' | 'appendix-23' | 'appendix-66';
 type OreLegend = 'annex-10' | 'annex-66';
-type Area = [number, number, number, number];
-type Drawing = { source_page: number; area: Area | null };
 type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table;
-  ore_legend: OreLegend | null; extracted_pages: number[]; pdf: boolean; drawings: Drawing[] };
+  ore_legend: OreLegend | null; extracted_pages: number[] };
 type Extraction = { id: string; page: number; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
-  stage: string; logs: { text: string }[]; error: string | null };
+  stage: string; started_at: string; logs: { text: string }[]; error: string | null;
+  passes: { source: string; labels: number; seconds: number }[] };
 type ReviewIssue = { index: number; field: string; message: string };
 const extractionStages: Record<string, string> = { queued: 'Ожидаем очередь…', raster: 'Готовим страницу…',
   labels: 'Читаем номера и числовые подписи…', anchors: 'Сверяем устья, воду и забои…',
   lithology: 'Определяем породы по штриховке…',
   layers: 'Ищем границы слоёв и сопоставляем штриховку…', ore: 'Сверяем интервалы оруднения…', cancelling: 'Отменяем распознавание…' };
-const oreThresholds = (legend?: OreLegend | null): [string, string] => legend === 'annex-66'
-  ? ['метропроцент ≥ 0,075', 'метропроцент < 0,075'] : ['≥ 0,01%', '< 0,01%'];
+const extractionStates = { queued: 'В очереди', running: 'В работе', done: 'Завершено', failed: 'Прервано', cancelled: 'Отменено' };
 const emptyInterval = () => ({ top: null, bottom: null });
 const number = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const meters = (value: number | null) => value === null ? '—' : number.format(value);
@@ -63,18 +62,8 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json();
 }
 
-async function requestProject(url: string, options?: RequestInit): Promise<Project> {
-  const project = await request<Project>(url, options);
-  if (!Array.isArray(project.drawings) || project.drawings.length === 0) {
-    throw new Error('Открыта устаревшая версия сервера. Перезапустите приложение и обновите страницу.');
-  }
-  return project;
-}
-
 function App() {
   const [project, setProject] = useState<Project>();
-  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
-  const viewedDrawings = useRef(new Map<string, number>());
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [imageFailed, setImageFailed] = useState(false);
@@ -87,66 +76,35 @@ function App() {
   const [editing, setEditing] = useState<Well>();
   const [placement, setPlacement] = useState<LayerPlacement>();
   const [showLegend, setShowLegend] = useState(false);
-  const [showCrop, setShowCrop] = useState(false);
   const [autoLithology, setAutoLithology] = useState(true);
+  const [lithologyLegend, setLithologyLegend] = useState<LithologyLegend | ''>('');
+  const [oreLegend, setOreLegend] = useState<OreLegend | ''>('');
   const [busy, setBusy] = useState('');
   const [extraction, setExtraction] = useState<Extraction>();
   const [cancelPending, setCancelPending] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<Extraction[]>([]);
+  const [historyError, setHistoryError] = useState('');
   const [review, setReview] = useState<ReviewIssue[]>([]);
-  const [pageOreLegend, setPageOreLegend] = useState<OreLegend | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const rows = project?.table.boreholes ?? [];
+  const thresholds: [string, string] = project?.ore_legend === 'annex-66'
+    ? ['метропроцент ≥ 0,075', 'метропроцент < 0,075'] : ['≥ 0,01%', '< 0,01%'];
   const canExtract = project && !project.demo && !project.extracted_pages.includes(page);
   const hasMissing = rows.some(needsReview);
   const selected = rows[selection];
-  const thresholds = oreThresholds(selected?.ore_legend ?? project?.ore_legend);
   const selectedReview = review.filter(issue => issue.index === selection);
   const selectedGeometry = geometry?.wells.find(well => well.number === selected?.number);
   const waterDepth = selectedGeometry?.water && selectedGeometry.rms_m != null
     ? (selectedGeometry.water.y - selectedGeometry.mouth.y) * selectedGeometry.m_per_px : null;
-  const drawing = project?.drawings[page - 1];
-  const imageUrl = project?.pdf ? `/api/projects/${project.id}/pages/${page}` : project?.image_url;
-  const drawingCounts = new Map<number, number>();
-  const drawingOptions = project?.drawings.map((item, i) => {
-    const number = (drawingCounts.get(item.source_page) ?? 0) + 1;
-    drawingCounts.set(item.source_page, number);
-    return { id: i + 1, source: item.source_page, number };
-  }).sort((first, second) => first.source - second.source) ?? [];
-  const drawingIndex = drawingOptions.findIndex(item => item.id === page);
-
-  function changeDrawing(next: number, updated: Project) {
-    viewedDrawings.current.set(updated.id, next);
-    setProject(updated); setPage(next); setSelection(0); setZoom(1); setImageFailed(false);
-    setGeometry(null); setReview([]); setPageOreLegend(null); setHighlighted(undefined); setHoveredWell(undefined);
-  }
-
-  function navigate(next: number) {
-    if (!project || busy || editing || placement) return;
-    void run('Открываем изображение…', async () => {
-      changeDrawing(next, await requestProject(`/api/projects/${project.id}?page=${next}`));
-    });
-  }
-
-  function addDrawing(area: Area) {
-    if (!project || !drawing) return;
-    void run('Выделяем изображение…', async () => {
-      const updated = await requestProject(`/api/projects/${project.id}/drawings`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source_page: drawing.source_page, area }),
-      });
-      const index = updated.drawings.findIndex(item => item.source_page === drawing.source_page
-        && item.area?.every((value, i) => value === area[i]));
-      changeDrawing(index + 1, updated); setShowCrop(false);
-    });
-  }
+  const imageUrl = page === 1 ? project?.image_url : `/api/projects/${project?.id}/pages/${page}`;
 
   function showProject(next: Project) {
-    changeDrawing(1, next);
-    if (next.demo) setZoom(1.5);
-    setPlacement(undefined);
+    setProject(next); setPage(1); setZoom(next.demo ? 1.5 : 1); setSelection(0); setImageFailed(false); setPlacement(undefined);
+    setHistoryOpen(false); setHistory([]); setHistoryError(''); setReview([]);
   }
 
   useEffect(() => {
@@ -160,13 +118,22 @@ function App() {
 
   useEffect(() => {
     setReview([]);
-    setPageOreLegend(null);
-    if (!project) return;
+    if (!project?.table.boreholes.length) return;
     const controller = new AbortController();
-    request<{ issues: ReviewIssue[]; ore_legend: OreLegend | null }>(`/api/projects/${project.id}/review?page=${page}`, { signal: controller.signal })
-      .then(result => { setReview(result.issues); setPageOreLegend(result.ore_legend); }).catch(() => {});
+    request<{ issues: ReviewIssue[] }>(`/api/projects/${project.id}/review?page=${page}`, { signal: controller.signal })
+      .then(result => setReview(result.issues)).catch(() => {});
     return () => controller.abort();
   }, [project, page]);
+
+  const projectId = project?.id;
+  useEffect(() => {
+    if (!historyOpen || !projectId || extraction) return;
+    const controller = new AbortController();
+    setHistoryError('');
+    request<Extraction[]>(`/api/projects/${projectId}/extract`, { signal: controller.signal })
+      .then(setHistory).catch(problem => { if (!controller.signal.aborted) setHistoryError(problem.message); });
+    return () => controller.abort();
+  }, [historyOpen, projectId, extraction]);
 
   useEffect(() => {
     if (!highlighted) return;
@@ -199,6 +166,9 @@ function App() {
   async function recognize(drawing: Project, sheet: number) {
     const endpoint = `/api/projects/${drawing.id}/extract`;
     const params = new URLSearchParams({ page: String(sheet), auto_lithology: String(autoLithology) });
+    const legend = drawing.extracted_pages.length ? drawing.ore_legend : oreLegend;
+    if (legend) params.set('ore_legend', legend);
+    if (autoLithology && lithologyLegend) params.set('lithology_legend', lithologyLegend);
     try {
       let job = await request<Extraction>(`${endpoint}?${params}`, { method: 'POST' });
       setExtraction(job);
@@ -210,7 +180,7 @@ function App() {
       if (job.state === 'failed') throw new Error(job.error || 'Обработку не удалось завершить.');
       if (job.state === 'cancelled') setNotice('Распознавание отменено. Можно ввести данные вручную или запустить заново.');
       else {
-        setProject(await requestProject(`/api/projects/${drawing.id}?page=${sheet}`)); setSelection(0);
+        setProject(await request<Project>(`/api/projects/${drawing.id}`)); setSelection(0);
         setNotice(job.logs.map(log => log.text).join(' '));
       }
     } finally {
@@ -229,53 +199,26 @@ function App() {
     }
   }
 
-  function upload(chosen: FileList | null) {
-    if (!chosen?.length || busy || placement || editing) return;
-    const entries = Array.from(chosen);
-    void run('Загружаем файлы…', async () => {
-      const loaded: { id: string; name: string }[] = [];
-      const failures: string[] = [];
-      let first: Project | undefined;
-      for (const [index, file] of entries.entries()) {
-        setBusy(`Загрузка файлов: ${index + 1} из ${entries.length}`);
-        const body = new FormData(); body.append('file', file);
-        try {
-          const drawing = await requestProject('/api/projects', { method: 'POST', body });
-          first ??= drawing;
-          loaded.push({ id: drawing.id, name: drawing.file_name });
-        } catch (problem) {
-          const message = problem instanceof Error ? problem.message : 'Ошибка загрузки.';
-          failures.push(`${file.name}: ${message}`);
-        }
-      }
-      if (first) {
-        setFiles(value => [...value, ...loaded]);
-        showProject(first);
-        setNotice(`Загружено файлов: ${loaded.length}. Проверьте изображение и нажмите «Распознать разрез».`);
-      }
-      if (failures.length) {
-        setError(`Не загружено файлов: ${failures.length}. ${failures.slice(0, 3).join(' ')}`);
-      }
+  function upload(file?: File) {
+    if (!file || busy || placement || editing) return;
+    void run('Загрузка файла…', async () => {
+      const body = new FormData(); body.append('file', file);
+      const drawing = await request<Project>('/api/projects', { method: 'POST', body });
+      showProject(drawing);
+      if (drawing.page_count === 1) {
+        setBusy(recognizing);
+        await recognize(drawing, 1);
+      } else setNotice('Выберите страницу разреза и нажмите «Распознать разрез».');
     });
   }
 
   function dropDrawing(event: DragEvent<HTMLElement>) {
     event.preventDefault();
-    upload(event.dataTransfer.files);
+    upload(event.dataTransfer.files[0]);
   }
 
   function openSample() {
-    void run('Открываем пример…', async () => {
-      const demo = await requestProject('/api/sample', { method: 'POST' });
-      setFiles(value => [...value, { id: demo.id, name: 'Учебный пример' }]);
-      showProject(demo);
-    });
-  }
-
-  function switchFile(id: string) {
-    if (busy || placement || editing) return;
-    const next = viewedDrawings.current.get(id) ?? 1;
-    void run('Открываем файл…', async () => changeDrawing(next, await requestProject(`/api/projects/${id}?page=${next}`)));
+    void run('Открываем пример…', async () => showProject(await request<Project>('/api/sample', { method: 'POST' })));
   }
 
   function process() {
@@ -286,7 +229,7 @@ function App() {
   function saveWell(well: Well | null, layerSources?: (number | null)[]) {
     if (!project || !editing) return;
     void run('Сохраняем таблицу…', async () => {
-      const result = await requestProject(`/api/projects/${project.id}/wells/${editIndex}?page=${page}`, {
+      const result = await request<Project>(`/api/projects/${project.id}/wells/${editIndex}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ previous: rows[editIndex] ?? null, well, layer_sources: layerSources }),
       });
@@ -294,16 +237,17 @@ function App() {
     });
   }
 
-  function download() {
+  function download(sidecar = false) {
     if (!project) return;
-    void run('Готовим Excel…', async () => {
-      const response = await fetch(`/api/projects/${project.id}/export?page=${page}`, { method: 'POST' });
-      if (!response.ok) throw new Error('Не удалось подготовить Excel.');
+    void run(sidecar ? 'Готовим JSON…' : 'Готовим Excel…', async () => {
+      const endpoint = `/api/projects/${project.id}/${sidecar ? 'sidecar' : 'export'}`;
+      const response = await fetch(endpoint, { method: sidecar ? 'GET' : 'POST' });
+      if (!response.ok) throw new Error(sidecar ? 'Не удалось подготовить JSON.' : 'Не удалось подготовить Excel.');
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a'); link.href = url;
-      link.download = `${project.file_name.replace(/\.[^.]+$/, '')}${project.drawings.length > 1 ? `_${page}` : ''}.xlsx`;
+      link.download = `${project.file_name.replace(/\.[^.]+$/, '')}.${sidecar ? 'json' : 'xlsx'}`;
       document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);
-      setNotice(hasMissing
+      setNotice(sidecar ? 'Данные для проверки выгружены в JSON.' : hasMissing
         ? 'Excel выгружен. Пропуски отмечены на листах Sheet1 и «Проверка».' : 'Таблица Excel выгружена.');
     });
   }
@@ -322,7 +266,7 @@ function App() {
       else setHighlighted(undefined);
     }
     setEditing(rows[index] ?? { number: '', mouth_elevation: null, water_elevation: null, layers: [],
-      uranium_001: emptyInterval(), uranium_below_001: emptyInterval(), ore_legend: pageOreLegend });
+      uranium_001: emptyInterval(), uranium_below_001: emptyInterval() });
   }
 
   function editCell(index: number, field: WellField, label: string, value: ReactNode) {
@@ -334,7 +278,7 @@ function App() {
   function refreshEditedTable() {
     if (!project || !window.confirm('Загрузить свежую таблицу? Несохранённые правки в форме будут сброшены.')) return;
     void run('Обновляем таблицу…', async () => {
-      const latest = await requestProject(`/api/projects/${project.id}?page=${page}`);
+      const latest = await request<Project>(`/api/projects/${project.id}`);
       setProject(latest); setEditing(undefined);
       setSelection(Math.max(0, Math.min(editIndex, latest.table.boreholes.length - 1)));
       setNotice('Таблица обновлена. Откройте нужную скважину для правки.');
@@ -343,11 +287,22 @@ function App() {
 
   const fileActions = <div className="file-actions">
     <div className="actions">
-      <button className="primary" disabled={!!busy || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить файлы</button>
+      <button className="primary" disabled={!!busy || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
       <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
     </div>
     <label className="auto-lithology"><input type="checkbox" checked={autoLithology} disabled={!!busy || !!editing || !!placement}
-      onChange={event => setAutoLithology(event.target.checked)} />Заполнять литологию по штриховке</label>
+      onChange={event => setAutoLithology(event.target.checked)} />Заполнять литологию по выбранной легенде</label>
+    <label className="auto-lithology">Легенда пород: <select value={lithologyLegend}
+      disabled={!autoLithology || !!busy || !!editing || !!placement}
+      onChange={event => setLithologyLegend(event.target.value as LithologyLegend | '')}>
+      <option value="">Не определять породы</option><option value="appendix-10">Приложение 10</option>
+      <option value="appendix-23">Приложение 23 (эталонный разрез)</option><option value="appendix-66">Приложение 66</option>
+    </select></label>
+    <label className="auto-lithology">Легенда оруднения: <select title="Для нового файла или первой обработки текущего файла"
+      value={oreLegend} disabled={!!busy || !!editing || !!placement}
+      onChange={event => setOreLegend(event.target.value as OreLegend | '')}>
+      <option value="">Легенда неизвестна</option><option value="annex-10">Приложение 10</option><option value="annex-66">Приложение 66</option>
+    </select></label>
   </div>;
 
   return <>
@@ -359,12 +314,12 @@ function App() {
       <div className="document-bar">
         <div className="document-title"><h1>Геологические разрезы</h1></div>
         {project && fileActions}
-        <input ref={fileInput} type="file" aria-label="Выбрать файлы" accept=".jpg,.jpeg,.png,.tif,.tiff,.bmp,.pdf" multiple hidden onChange={event => { upload(event.target.files); event.target.value = ''; }} />
+        <input ref={fileInput} type="file" aria-label="Выбрать изображение" accept=".jpg,.jpeg,.png,.tif,.tiff,.bmp,.pdf" hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }} />
       </div>
       {!project ? <section className="open-drawing" aria-labelledby="open-drawing-title" onDragOver={event => event.preventDefault()} onDrop={dropDrawing}>
         <div className="open-drawing-icon" aria-hidden="true"><Icon name="image" /></div>
         <h2 id="open-drawing-title">Откройте геологический разрез</h2>
-        <p>Выберите файлы или перетащите их сюда, чтобы работать с чертежом и таблицей скважин рядом.</p>
+        <p>Выберите файл или перетащите его сюда, чтобы работать с чертежом и таблицей скважин рядом.</p>
         {fileActions}
         <small>JPG, PNG, TIFF, BMP, PDF · до 320 МиБ</small>
       </section> : <div className={`workspace${editing ? ' editing-workspace' : ''}`}>
@@ -372,10 +327,7 @@ function App() {
           <div className="panel-head drawing-head"><Icon name="image" /><div className="drawing-title"><h2 title={project.file_name}>{project.file_name}</h2>
             {project.demo && <span>Учебный пример</span>}</div>
             <button className="quiet legend-button" type="button" onClick={() => setShowLegend(true)}>Условные обозначения</button>
-           </div>
-           {files.length > 1 && <label className="file-picker">Файл ({files.length}) <select value={project.id} disabled={!!busy || !!placement || !!editing} onChange={event => switchFile(event.target.value)}>
-             {files.map((file, index) => <option key={file.id} value={file.id}>{index + 1}. {file.name}</option>)}
-           </select></label>}
+          </div>
           {imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}`} src={imageUrl} page={page} projectId={project.id}
             zoom={zoom} failed={() => { setImageFailed(true); setPlacement(undefined); }}
             onSaved={() => setLayerPointVersion(value => value + 1)} geometry={geometry} selected={hoveredWell ?? selected?.number}
@@ -386,16 +338,14 @@ function App() {
               <button title="Увеличить" aria-label="Увеличить" disabled={zoom >= 6} onClick={() => setZoom(Math.min(6, zoom * 1.5))}><Icon name="plus" /></button>
             </div>} /> :
              <div className="viewer"><div className="empty"><Icon name="image" /><strong>Не удалось открыть страницу</strong><p>Попробуйте выбрать другую страницу или загрузить файл заново.</p></div></div>}
-            <div className="panel-foot drawing-foot"><span>Исходный лист</span>{project.pdf && <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={() => { setError(''); setShowCrop(true); }}>Выделить область</button>}{drawingOptions.length > 1 && <div className="pager">
-             <button disabled={drawingIndex <= 0 || !!busy || !!placement || !!editing} onClick={() => navigate(drawingOptions[drawingIndex - 1].id)} aria-label="Предыдущее изображение">‹</button>
-             <select aria-label="Изображение" value={page} disabled={!!busy || !!placement || !!editing} onChange={event => navigate(Number(event.target.value))}>
-               {drawingOptions.map(item => <option key={item.id} value={item.id}>Стр. {item.source} · Изображение {item.number}</option>)}
-             </select>
-             <button disabled={drawingIndex >= drawingOptions.length - 1 || !!busy || !!placement || !!editing} onClick={() => navigate(drawingOptions[drawingIndex + 1].id)} aria-label="Следующее изображение">›</button>
+           <div className="panel-foot"><span>Исходный лист</span>{project.page_count > 1 && <div className="pager">
+            <button disabled={page === 1 || !!busy || !!placement} onClick={() => { setPage(page - 1); setImageFailed(false); }} aria-label="Предыдущая страница">‹</button>
+            <span>Страница {page} из {project.page_count}</span>
+            <button disabled={page === project.page_count || !!busy || !!placement} onClick={() => { setPage(page + 1); setImageFailed(false); }} aria-label="Следующая страница">›</button>
           </div>}</div>
         </section>
         <section className="panel data-panel">
-           {editing ? <Editor well={editing} thresholds={oreThresholds(editing.ore_legend ?? project.ore_legend)} initialField={editField} isNew={editIndex === rows.length}
+           {editing ? <Editor well={editing} thresholds={thresholds} initialField={editField} isNew={editIndex === rows.length}
             otherNumbers={rows.filter((_, i) => i !== editIndex).map(row => row.number)}
             geometry={imageFailed ? null : geometry} onLocate={locate}
             busy={!!busy} error={error} refresh={conflict ? refreshEditedTable : undefined}
@@ -411,7 +361,7 @@ function App() {
                 <th scope="row"><div className="well-cell-actions">
                   {editCell(index, 'number', 'номер', well.number)}
                   {(needsReview(well) || review.some(issue => issue.index === index)) &&
-                    <span className="review-mark" aria-label="Есть замечания">Сверить</span>}
+                    <span className="review-mark" aria-label="Есть замечания" title="Есть замечания">!</span>}
                   <button type="button" className="show-well" disabled={!!placement}
                     aria-label={`Показать скважину № ${well.number} на чертеже`} title="Показать на чертеже"><Icon name="fit" /></button>
                 </div>
@@ -473,10 +423,11 @@ function App() {
                </div></section>}
            </> : <div className="empty table-empty"><strong>{busy || 'Таблица пока пуста'}</strong><p>{busy === recognizing
              ? 'После обработки проверьте предложенные отметки по чертежу.'
-              : 'Запустите поиск скважин и слоёв на этом изображении или добавьте скважину вручную.'}</p>
+             : 'Запустите поиск скважин и слоёв на этой странице или добавьте скважину вручную.'}</p>
               {canExtract && <button className="primary" disabled={!!busy || imageFailed} onClick={process}><Icon name="scan" />Распознать разрез</button>}</div>}
            <div className="panel-foot data-foot"><span>Отметки в метрах</span>
-              {rows.length > 0 && canExtract && <button className="quiet" disabled={!!busy || imageFailed || !!placement} onClick={process}>Распознать разрез</button>}
+             {rows.length > 0 && canExtract && <button className="quiet" disabled={!!busy || imageFailed || !!placement} onClick={process}>Распознать страницу</button>}
+             <button className="quiet" onClick={() => download(true)} disabled={!rows.length || !!busy} aria-label="Скачать JSON для проверки">JSON</button>
              <button className="export" onClick={() => download()} disabled={!rows.length || !!busy}><Icon name="download" />Скачать XLSX</button></div>
           </>}
         </section>
@@ -486,46 +437,22 @@ function App() {
           {cancelPending ? extractionStages.cancelling : extraction ? extractionStages[extraction.stage] || busy : busy || (!editing && error) || notice}
         </div>
         {extraction && <button className="quiet" disabled={cancelPending} onClick={cancelRecognition}>Отменить</button>}
+        {project && !project.demo && <button className="quiet" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}>История OCR</button>}
       </div>
+      {historyOpen && <section className="extraction-history" aria-label="История распознавания">
+        {historyError ? <p>{historyError}</p> : history.length === 0 ? <p>Завершённых записей пока нет.</p> : <ol>
+          {history.map(item => <li key={item.id}>
+            <time dateTime={item.started_at}>{new Date(item.started_at).toLocaleString('ru-RU')}</time>{' · '}
+            Стр. {item.page} · {extractionStates[item.state]}
+            {(item.error || item.logs.length > 0) && <small>{item.error || item.logs.map(log => log.text).join(' ')}</small>}
+            {item.passes.length > 0 && <small>Проходов OCR: {item.passes.length}; {item.passes.reduce((sum, pass) => sum + pass.seconds, 0).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} с.</small>}
+          </li>)}
+        </ol>}
+      </section>}
     </main>
     <Footer />
     {showLegend && <Legend close={() => setShowLegend(false)} />}
-    {showCrop && project && drawing && <CropDialog src={`/api/projects/${project.id}/source-pages/${drawing.source_page}`}
-      busy={!!busy} error={error} close={() => setShowCrop(false)} save={addDrawing} />}
   </>;
-}
-
-function CropDialog({ src, busy, error, close, save }: { src: string; busy: boolean; error: string; close: () => void; save: (area: Area) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const start = useRef<[number, number] | undefined>(undefined);
-  const [area, setArea] = useState<Area>();
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  function point(event: React.PointerEvent<HTMLDivElement>): [number, number] {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const clamp = (value: number) => Math.min(1, Math.max(0, value));
-    return [clamp((event.clientX - rect.left) / rect.width), clamp((event.clientY - rect.top) / rect.height)];
-  }
-  function move(event: React.PointerEvent<HTMLDivElement>) {
-    if (!start.current) return;
-    const [x, y] = point(event), [left, top] = start.current;
-    setArea([Math.min(left, x), Math.min(top, y), Math.max(left, x), Math.max(top, y)]);
-  }
-  return <dialog className="crop-dialog" ref={dialog} onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
-    <h2>Выделить изображение на странице PDF</h2>
-    <p>Обведите нужный разрез прямоугольником. Он появится отдельно, исходная страница и её данные сохранятся.</p>
-    <div className="crop-scroll"><div className="crop-image" onPointerDown={event => {
-      if (!loaded || busy || event.button !== 0) return;
-      event.currentTarget.setPointerCapture(event.pointerId); start.current = point(event); move(event);
-    }} onPointerMove={move} onPointerUp={event => { move(event); start.current = undefined; }}
-    onPointerCancel={() => { start.current = undefined; }}>
-      <img src={src} alt="Исходная страница PDF" draggable={false} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
-      {area && <div className="crop-selection" style={{ left: `${area[0] * 100}%`, top: `${area[1] * 100}%`, width: `${(area[2] - area[0]) * 100}%`, height: `${(area[3] - area[1]) * 100}%` }} />}
-    </div></div>
-    {(error || failed) && <p role="alert">{error || 'Не удалось открыть исходную страницу PDF.'}</p>}
-    <div className="actions"><button disabled={busy} onClick={close}>Закрыть</button><button className="primary" disabled={busy || !area || area[2] - area[0] < .01 || area[3] - area[1] < .01} onClick={() => area && save(area)}>Добавить изображение</button></div>
-  </dialog>;
 }
 
 function Editor({ well, thresholds, initialField, isNew, otherNumbers, geometry, onLocate, busy, error, refresh, close, save, remove }: { well: Well; thresholds: [string, string]; initialField: WellField; isNew: boolean; otherNumbers: string[]; busy: boolean;
@@ -585,7 +512,7 @@ function Editor({ well, thresholds, initialField, isNew, otherNumbers, geometry,
     required('number', 'Введите номер скважины.');
     required('mouth', 'Укажите абсолютную отметку устья.');
     if (otherNumbers.includes(text('number'))) issues.number = 'Скважина с этим номером уже есть в таблице.';
-    const next = { number: text('number'), mouth_elevation: numeric('mouth'), water_elevation: numeric('water'), ore_legend: well.ore_legend,
+    const next = { number: text('number'), mouth_elevation: numeric('mouth'), water_elevation: numeric('water'),
       layers: layerIds.map(id => {
         required(`height${id}`, 'Укажите отметку подошвы.');
         required(`rock${id}`, 'Введите описание породы.');
