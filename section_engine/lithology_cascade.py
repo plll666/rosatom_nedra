@@ -18,6 +18,7 @@ from PIL import Image
 
 from .lithology_candidate import classify_patch, prepare_catalog
 from .lithology_motifs import refine
+from .patch_voting import aggregate_reports
 
 WEIGHTS_SHA256 = "ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1"
 REVISION = "ed25f3a31f01632728cabb09d1542f84ab7b0056"
@@ -53,12 +54,13 @@ def tiles(image, side):
 
 
 class LithologyCascade:
-    def __init__(self, model_dir, *, threads=2, batch_size=12):
+    def __init__(self, model_dir, *, threads=2, batch_size=12, quality_voting=True):
         import torch
         from transformers import Dinov2Model
 
         started = time.perf_counter()
         self.torch, self.batch_size = torch, batch_size
+        self.quality_voting = quality_voting
         torch.set_num_threads(threads)
         model_dir = Path(model_dir)
         with (model_dir / "model.safetensors").open("rb") as stream:
@@ -74,7 +76,7 @@ class LithologyCascade:
         self.info = {"method": "opencv_then_dinov2_cls_all_three", "model": "facebook/dinov2-small",
                      "revision": REVISION, "weights_sha256": WEIGHTS_SHA256,
                      "torch": torch.__version__, "threads": threads, "batch_size": batch_size,
-                     "scales_px": list(SCALES), "aggregation": "strict_majority_of_all_windows",
+                     "scales_px": list(SCALES), "aggregation": "quality_independent_majority" if quality_voting else "strict_majority_of_all_windows",
                      "model_loading_seconds": time.perf_counter()-started}
 
     def embed(self, images):
@@ -156,15 +158,12 @@ class LithologyCascade:
                           alternatives=ranked[:5], prior_class_id=prior, method=method,
                           refinement=details, evidence=candidate["evidence"] if method == "opencv_candidate" else [],
                           warnings=[] if chosen else ["no_visible_hatch_tiles"])
-        counts = Counter(report["class_id"] for report in reports if report["class_id"] is not None)
-        winner, count = counts.most_common(1)[0] if counts else (None, 0)
-        accepted = winner is not None and count*2 > len(reports)
-        self.layer_summaries[layer["id"]] = {"windows": len(reports), "votes": dict(counts),
-            "accepted": accepted, "class_id": winner if accepted else None,
-            "reason": "strict_majority" if accepted else "no_windows" if not reports else "no_strict_majority"}
+        summary = aggregate_reports(reports, patches, quality_voting=self.quality_voting)
+        self.layer_summaries[layer['id']] = summary
+        accepted, winner = summary['accepted'], summary['class_id']
         evidence = [{"image_id": well["image_id"], "bbox": report["bbox"], "point": None,
-                     "method": "opencv_dinov2_motifs_strict_majority", "raw_text": report["description"],
-                     "inferred": True} for report in reports if accepted and report["class_id"] == winner]
+                     "method": "opencv_dinov2_motifs_quality_majority" if self.quality_voting else "opencv_dinov2_motifs_strict_majority", "raw_text": report["description"],
+                     "inferred": True} for report in reports if accepted and report["class_id"] == winner and report.get("vote_eligible", True)]
         for name, value in (("lithology_code", winner),
                             ("lithology_description", by_id[winner]["description"] if winner else None)):
             layer[name].update(value=value if accepted else None, status="needs_review" if accepted else "missing",

@@ -31,6 +31,7 @@ from .dashed_contacts import find_dash_chains, intersect_dash_chains
 from .horizontal import infer_horizontal_scale,apply_local_positions,propose_ruler_windows
 from .numeric_recovery import recover_depth_records
 from .caption_axes import augment_axes_from_captions
+from .contact_context import attach_boundary_paths, refine_contact_selection
 
 
 def find_axes(rgb, roi):
@@ -159,7 +160,7 @@ def make_field(fid, value=None, record=None, editable=True):
 
 
 def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='hybrid',
-            ruler_panel_bbox=None,document_cache=None,axis_seeds=None,layer_classifier=None):
+            ruler_panel_bbox=None,document_cache=None,axis_seeds=None,layer_classifier=None,refine_boundaries=True,adaptive_patches=True):
     if contact_method not in ('profile_dashed', 'profile_dotted', 'profile', 'traced', 'hybrid', 'lsd', 'hough'):
         raise ValueError('Unsupported contact method')
     if catalog is not None and (not legend_id or catalog['legend_id']!=legend_id):
@@ -414,6 +415,10 @@ def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='h
         for contact in contacts:
             contact['reference_line']=any(abs(contact['point_px'][1]-line['y_px'])<=4 for line in reference_lines)
         filter_colored_contacts(rgb,contacts,rejected)
+        attach_boundary_paths(contacts, profile_chains+dotted_chains+dash_chains)
+        if refine_boundaries:
+            refine_contact_selection(rgb, contacts, rejected)
+            filter_colored_contacts(rgb, contacts, rejected)
         # Selection failures belong to the reject log too: a detected stroke
         # dropped by a threshold must be attributable, not silent.
         for contact in contacts:
@@ -436,7 +441,7 @@ def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='h
             issues.append({'id':well['id']+'-unbounded-layers','severity':'warning','code':'LAYERS_UNBOUNDED',
                 'message':'Не удалось ограничить слои маркерами устья и забоя','target_id':well['id']})
         for layer in well['layers']:
-            patches=sample_layer_patches(rgb,well,layer,contacts,roi)
+            patches=sample_layer_patches(rgb,well,layer,contacts,roi,adaptive=adaptive_patches)
             report=(layer_classifier or classify_layer)(rgb,well,layer,patches,catalog) if catalog else []
             diagnostic['layers'].append({'id':layer['id'],'patches':[{
                 'side':p.get('key',p['side']),'bbox':p['bbox'],'valid_fraction':p['valid_fraction']} for p in patches],
