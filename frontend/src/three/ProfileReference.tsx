@@ -27,9 +27,10 @@ function meters(value: number | null) {
   return value == null ? '—' : `${numberFormat.format(value)} м`;
 }
 
-export function ProfileReference({ reference, selectedWellNumber }: {
+export function ProfileReference({ reference, selectedWellNumber, fallbackBottom }: {
   reference?: ProfileReferenceData | null;
   selectedWellNumber?: string;
+  fallbackBottom?: { depth: number | null; elevation: number | null };
 }) {
   const titleId = useId();
   const well = reference?.wells.find(item => item.number === selectedWellNumber);
@@ -37,17 +38,19 @@ export function ProfileReference({ reference, selectedWellNumber }: {
   const origin = reference?.origin_well;
   const observations = reference?.wells ?? [];
 
-  return <section className="three-selection profile-reference" aria-labelledby={titleId}>
-    <h3 id={titleId}>Пространственная привязка</h3>
-    <div aria-live="polite">
+  return <section className={selectedWellNumber ? 'profile-reference' : 'three-selection profile-reference'} aria-labelledby={titleId}>
+    <h4 id={titleId}>Пространственная привязка</h4>
+    <div>
       {selectedWellNumber ? <dl>
-        <div><dt>Отметка забоя № {selectedWellNumber}</dt><dd>{meters(well?.bottom_elevation_m ?? null)}</dd></div>
-        <div><dt>Глубина забоя от устья</dt><dd>{meters(well?.bottom_depth_m ?? null)}</dd></div>
+        <div><dt>Отметка забоя</dt><dd>{meters(well?.bottom_elevation_m ?? fallbackBottom?.elevation ?? null)}</dd></div>
+        <div><dt>Глубина забоя от устья</dt><dd>{meters(well?.bottom_depth_m ?? fallbackBottom?.depth ?? null)}</dd></div>
         {scale && origin && <div>
           <dt>Вдоль профиля от № {origin}</dt><dd>{meters(well?.distance_m ?? null)}</dd>
         </div>}
-      </dl> : <p>Выберите скважину, чтобы посмотреть её привязку.</p>}
+      </dl> : null}
     </div>
+    {selectedWellNumber && (well?.bottom_depth_m != null || fallbackBottom?.depth != null) &&
+      <p>Глубина по риске забоя на листе. Абсолютная отметка рассчитана от устья из таблицы.</p>}
     {scale ? <p>Масштаб вдоль профиля по линейке учебного листа (манифест).
       {' '}{numberFormat.format(scale.length_m)} м на {numberFormat.format(scale.end_x_px - scale.start_x_px)} px
       {' '}({scaleFormat.format(scale.m_per_px)} м/px).

@@ -8,6 +8,9 @@ import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
 import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, type LayerCorrelation, type LayerRef,
   type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
 import { LensSelection } from './three/LensSelection';
+import { ProfileReference } from './three/ProfileReference';
+import { LayerEvidence } from './three/LayerEvidence';
+import { HydroOreDetails, isHydroOreReview } from './three/HydroOreDetails';
 import { InterpretationTransferControls } from './three/InterpretationTransferControls';
 import { mergeInterpretation, readInterpretation, writeInterpretation, type TransferFile } from './three/interpretationTransfer';
 import { LinkPanel, ThreeFilters, ThreeLithologyLegend, ThreeSelection } from './three/ThreeDetails';
@@ -112,15 +115,18 @@ function App() {
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const sourcePane = useRef<HTMLDivElement>(null);
   const currentGeometry = geometryResult && geometryResult.project === project &&
     geometryResult.page === page && geometryResult.revision === layerPointVersion ? geometryResult : undefined;
   const geometry = currentGeometry?.value ?? null;
   const rows = project?.table.boreholes ?? [];
   const thresholds: [string, string] = project?.ore_legend === 'annex-66'
-    ? ['метропроцент ≥ 0,075', 'метропроцент < 0,075'] : ['≥ 0,01%', '< 0,01%'];
+    ? ['метропроцент ≥ 0,075', 'метропроцент < 0,075']
+    : project?.ore_legend === 'annex-10' ? ['≥ 0,01%', '< 0,01%'] : ['категория 1', 'категория 2'];
   const canExtract = project && !project.demo && !project.extracted_pages.includes(page);
   const hasMissing = rows.some(needsReview);
   const selectedReview = review.filter(issue => issue.index === selection);
+  const generalSelectedReview = selectedReview.filter(issue => !isHydroOreReview(issue));
   const isThree = view !== 'source';
   const comparing = view === 'compare';
   const baseModel = useMemo(() => buildSceneModel(project?.table.boreholes ?? [], geometry, project?.page_count ?? 1), [project, geometry]);
@@ -145,16 +151,16 @@ function App() {
   const selectedSceneWell = sceneModel.wells.find(well => well.number === selected?.number);
   const selectedSceneLayer = visibleGroups.has('layers') ?
     selectedSceneWell?.layers.find(layer => layer.index === selectedLayerIndex) : undefined;
-  const sceneSelection = selected ? { number: selected.number, layerIndex: selectedSceneLayer?.index } : null;
-  const waterDepth = selectedGeometry?.water && selectedGeometry.rms_m != null
-    ? (selectedGeometry.water.y - selectedGeometry.mouth.y) * selectedGeometry.m_per_px : null;
   const imageUrl = page === 1 ? project?.image_url : `/api/projects/${project?.id}/pages/${page}`;
   const selectedTrace = traces.find(trace => trace.id === activeTrace);
   const lenses = traces.filter(isLens);
   const otherTraces = traces.filter(trace => !isLens(trace));
   const selectedLens = lenses.find(trace => trace.id === activeTrace);
+  const sceneSelection = selected && !selectedLens
+    ? { number: selected.number, layerIndex: selectedSceneLayer?.index } : null;
   const canMarkTraces = !!geometry && geometry.wells.length >= 2;
   const traceControlsDisabled = !!traceMode || !!placement || !!editing || !!busy;
+  const canLocateEvidence = !imageFailed && !traceMode && !placement;
 
   useEffect(() => {
     setActiveTrace(undefined);
@@ -359,6 +365,7 @@ function App() {
   function locateOnSource(target: FocusTarget) {
     if (view === 'three') chooseView('source');
     locate(target);
+    if (isThree) requestAnimationFrame(() => sourcePane.current?.scrollIntoView({ block: 'nearest' }));
   }
 
   function locateWellOnSource(index: number) {
@@ -381,6 +388,10 @@ function App() {
     if (placement || traceMode) return;
     setSelection(index);
     setSelectedLayerIndex(undefined);
+    if (isThree) {
+      setActiveTrace(undefined);
+      setActiveLink(undefined);
+    }
     if (view === 'three') return;
     const position = geometry?.wells.find(well => well.number === rows[index].number);
     if (position) locate({ point: position.mouth, bottom: position.bottom });
@@ -431,8 +442,6 @@ function App() {
     return geometry?.manual_layers?.[number]?.find(item => item.index === index)
       ?? geometry?.wells.find(well => well.number === number)?.layers.find(item => item.index === index);
   }
-
-  const selectedLayerPosition = selected && selectedSceneLayer && layerPosition(selected.number, selectedSceneLayer.index);
 
   function overlayLink(link: LayerCorrelation): OverlayLink | undefined {
     const midpoint = (ref: LayerRef) => {
@@ -655,8 +664,6 @@ function App() {
                 <option value="" disabled>Выбрать линзу</option>
                 {lenses.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
               </select></label>
-              {isThree && selectedLens && <button type="button" disabled={traceControlsDisabled}
-                onClick={() => locateTrace(selectedLens)}>Найти на листе</button>}
             </div> : isThree && <span className="trace-empty">На этом листе нет размеченных линз.</span>}
             {!!otherTraces.length && <select aria-label="Показать другой контур на исходнике" value={selectedLens ? '' : activeTrace ?? ''}
               disabled={traceControlsDisabled} onChange={event => {
@@ -685,9 +692,10 @@ function App() {
                   activeLink={activeLink} onLinkSelect={focusLink} />
               </Suspense>}
           </div>}
-          {(comparing || !isThree) && <div className="source-pane">{imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}:${traceEdit?.id ?? ''}`} src={imageUrl} page={page} projectId={project.id}
+          {(comparing || !isThree) && <div className="source-pane" ref={sourcePane}>{imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}:${traceEdit?.id ?? ''}`} src={imageUrl} page={page} projectId={project.id}
             zoom={zoom} failed={() => { setImageFailed(true); setPlacement(undefined); }}
-            onSaved={() => setLayerPointVersion(value => value + 1)} geometry={geometry} selected={hoveredWell ?? selected?.number}
+            onSaved={() => setLayerPointVersion(value => value + 1)} geometry={geometry}
+            selected={hoveredWell ?? (isThree ? sceneSelection?.number : selected?.number)}
             placement={placement} stopPlacement={() => setPlacement(undefined)}
             traces={comparing && !visibleGroups.has('traces') ? [] : traces} activeTrace={activeTrace}
             traceMode={traceMode} traceEdit={traceEdit} stopTrace={() => { setTraceMode(undefined); setTraceEdit(undefined); }} onTraceSave={saveTrace}
@@ -734,13 +742,37 @@ function App() {
                 setVisibleGroups(previous => new Set([...previous, 'layers', 'correlations']));
                 setLinkMessage(''); setLinkDraft({ first, replace });
               }} cancel={() => { setLinkDraft(undefined); setLinkMessage(''); }} decide={decideLink} focus={focusLink} />}
-            {selectedSceneWell && <ThreeSelection well={selectedSceneWell} layer={selectedSceneLayer}
-              formatMeters={meters} canLocate={!!selectedLayerPosition && !imageFailed}
-              onLocate={() => { if (selectedLayerPosition) locateOnSource({ point: selectedLayerPosition }); }} />}
           </>}
-          {isThree && selectedLens && <LensSelection name={selectedLens.name}
+          {isThree && (selectedLens ? <LensSelection name={selectedLens.name}
             projection={projectedTraces.find(item => item.trace.id === selectedLens.id)}
-            geometryPending={!currentGeometry} formatMeters={meters} />}
+            geometryPending={!currentGeometry} formatMeters={meters} resolvedTrace={selectedLens} geometry={geometry}
+            onLocateCrossing={canLocateEvidence ? locateOnSource : undefined}
+            onLocateTrace={traceControlsDisabled || imageFailed ? undefined : () => {
+              locateTrace(selectedLens);
+              if (comparing) sourcePane.current?.scrollIntoView({ block: 'nearest' });
+            }} /> : selected && selectedSceneWell && selection !== null ?
+            <ThreeSelection well={selectedSceneWell} layer={selectedSceneLayer} formatMeters={meters}>
+              {selectedSceneLayer ? <LayerEvidence geometry={geometry} wellNumber={selected.number}
+                layerIndex={selectedSceneLayer.index} description={selected.layers[selectedSceneLayer.index].description}
+                drawingUnavailable={!canLocateEvidence} onLocate={locateOnSource} onOpenSymbols={() => setShowLegend(true)} />
+                : <>
+                  <p>Отметка устья из таблицы.{geometry?.source === 'ocr' && ' Якоря на листе предложены OCR.'}</p>
+                  <ProfileReference reference={geometry?.profile_reference} selectedWellNumber={selected.number}
+                    fallbackBottom={selectedGeometry && { depth: selectedGeometry.bottom_depth_m ?? null,
+                      elevation: selectedSceneWell.bottomElevation }} />
+                  <HydroOreDetails well={selected} geometry={selectedGeometry} geometrySource={geometry?.source}
+                    oreLegend={project.ore_legend} review={selectedReview} canLocate={canLocateEvidence} onLocate={locateOnSource} />
+                  {selectedGeometry ? <div className="three-source-actions" aria-label="Скважина на исходнике">
+                    <button type="button" className="three-locate" disabled={!canLocateEvidence}
+                      onClick={() => locateOnSource({ point: selectedGeometry.mouth })}>Показать устье</button>
+                    <button type="button" className="three-locate" disabled={!canLocateEvidence}
+                      onClick={() => locateOnSource({ point: selectedGeometry.bottom })}>Показать забой</button>
+                  </div> : <p>Положение устья и забоя на чертеже недоступно.</p>}
+                </>}
+              <button type="button" className="quiet three-locate" disabled={!!busy || !!placement || !!traceMode}
+                onClick={() => edit(selection)}>Редактировать скважину</button>
+            </ThreeSelection>
+            : currentGeometry && <ProfileReference reference={geometry?.profile_reference} />)}
           {rows.length ? <>
             {!isThree && hasMissing && <p className="table-warning">Сверьте с чертежом поля «Уточнить».</p>}
             {review.length > 0 && <p className="table-warning">Геологическая проверка: {review.length}. Выберите скважину, чтобы увидеть замечания.</p>}
@@ -766,31 +798,24 @@ function App() {
                 <td>{isThree ? well.layers.length : editCell(index, 'layerCount', 'количество слоёв', well.layers.length || <Missing field="данные о слоях" />)}</td>
               </tr>)}
             </tbody></table></div>}
-            {selected && selection !== null && <section className="layers" aria-label={`Скважина № ${selected.number}`}><div className="selected-head"><h3>Скважина № {selected.number}</h3><button className="quiet" disabled={!!busy || !!placement || !!traceMode} onClick={() => edit(selection)}>Редактировать скважину</button></div>
+            {selected && selection !== null && (!isThree || !selectedLens) && <section className="layers" aria-label={isThree ? 'Список слоёв' : `Скважина № ${selected.number}`}>
+              <div className="selected-head">
+                <h3>{isThree ? 'Слои скважины' : `Скважина № ${selected.number}`}</h3>
+                {!isThree && <button className="quiet" disabled={!!busy || !!placement || !!traceMode} onClick={() => edit(selection)}>Редактировать скважину</button>}
+              </div>
               <div className="layers-body">
-                {selectedReview.length > 0 && <ul className="geology-review" aria-label="Геологическая проверка скважины">
-                  {selectedReview.map(issue => <li key={`${issue.field}:${issue.message}`}>{issue.message}</li>)}
+                {generalSelectedReview.length > 0 && <ul className="geology-review" aria-label="Геологическая проверка скважины">
+                  {generalSelectedReview.map(issue => <li key={`${issue.field}:${issue.message}`}>{issue.message}</li>)}
                 </ul>}
-                {selectedGeometry ? <>
+                {!isThree && (selectedGeometry ? <>
                   <div className="anchor-links" aria-label="Показать якорь на чертеже">
                     <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locateOnSource({ point: selectedGeometry.mouth })}>Устье</button>
                     <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => locateOnSource({ point: selectedGeometry.bottom })}>
                       {selectedGeometry.bottom_depth_m == null ? 'Забой' : `Забой: ${meters(selectedGeometry.bottom_depth_m)} м от устья`}
                     </button>
-                    {selectedGeometry.water && <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => {
-                      if (selectedGeometry.water) locateOnSource({ point: selectedGeometry.water });
-                    }}>Вода по листу</button>}
-                    {selectedGeometry.water_table_point && <button type="button" className="layer-link" disabled={!!placement || imageFailed} onClick={() => {
-                      if (selectedGeometry.water_table_point) locateOnSource({ point: selectedGeometry.water_table_point });
-                    }}>Вода по таблице</button>}
                   </div>
-                  <p className={selectedGeometry.rms_m != null && selectedGeometry.rms_m > .5 ? 'geometry-warning' : undefined}>
-                  {geometry?.source === 'ocr' ? 'Якоря предложены OCR. ' : ''}
-                  {selectedGeometry.rms_m == null ? 'Масштаб не проверен по воде.' : `Расхождение по воде: ${meters(selectedGeometry.rms_m)} м.`}
-                  {selectedGeometry.rms_m != null && selectedGeometry.rms_m > .5 && <> Допуск 0,5 м превышен.
-                    {waterDepth != null && selected.mouth_elevation != null && selected.water_elevation != null && <><br />Глубина по листу: {meters(waterDepth)} м; по таблице: {meters(selected.mouth_elevation - selected.water_elevation)} м.</>}</>}
-                  </p>
-                </> : <p>Положение устья и забоя на чертеже недоступно.</p>}
+                  {geometry?.source === 'ocr' && <p>Якоря на листе предложены OCR.</p>}
+                </> : <p>Положение устья и забоя на чертеже недоступно.</p>)}
                 {selected.layers.length ? <table><thead><tr><th>№</th><th>Подошва, м</th><th>Литология</th></tr></thead><tbody>{selected.layers.map((layer, index) => {
                   const position = layerPosition(selected.number, index);
                   const elevation = layer.bottom_elevation;
@@ -806,11 +831,9 @@ function App() {
                         locate({ point: position });
                       }}
                       aria-label={`Показать подошву ${index + 1}: ${value} м`}>{value}</button> : value)}
-                    {isThree && position && !imageFailed && <button type="button" className="layer-link layer-placement-link"
+                    {isThree && !inScene && position && canLocateEvidence && <button type="button" className="layer-link layer-placement-link"
                       aria-label={`Показать подошву слоя ${index + 1} на чертеже`}
-                      onClick={() => { setSelectedLayerIndex(index); locateOnSource({ point: position }); }}>
-                      На чертеже
-                    </button>}
+                      onClick={() => locateOnSource({ point: position })}>На чертеже</button>}
                     {!isThree && !imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!traceMode || !!busy}
                       aria-label={`${position ? 'Уточнить' : 'Указать'} подошву слоя ${index + 1} на чертеже`}
                       onClick={() => { setHighlighted(undefined); setPlacement({ number: selected.number, index, elevation }); }}>
@@ -820,12 +843,8 @@ function App() {
                      <td>{layer.description.trim() ? <>{layer.description}{automatic && <small className="rock-source">По штриховке</small>}</>
                        : <Missing field={`литология слоя ${index + 1}`} />}</td></tr>;
                  })}</tbody></table> : <p className="missing-text">Добавьте слой и заполните отметку подошвы и литологию.</p>}
-                  <div className="intervals">{([[thresholds[0], selected.uranium_001], [thresholds[1], selected.uranium_below_001]] as const).map(([label, interval]) => <div key={label}>
-                   Оруднение {label}: {!hasBounds(interval) ? <b>—</b> : <b>
-                     {interval.top === null ? <Missing field={`верхняя граница оруднения ${label}`} /> : meters(interval.top)}
-                     {' — '}{interval.bottom === null ? <Missing field={`нижняя граница оруднения ${label}`} /> : meters(interval.bottom)} м от устья
-                   </b>}
-                 </div>)}</div>
+                {!isThree && <HydroOreDetails well={selected} geometry={selectedGeometry} geometrySource={geometry?.source}
+                  oreLegend={project.ore_legend} review={selectedReview} canLocate={canLocateEvidence} onLocate={locateOnSource} />}
                </div></section>}
            </> : <div className="empty table-empty"><strong>{busy || 'Таблица пока пуста'}</strong><p>{busy === recognizing
              ? 'После обработки проверьте предложенные отметки по чертежу.'

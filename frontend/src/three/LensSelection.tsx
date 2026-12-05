@@ -13,6 +13,7 @@ export type LensSelectionProps = {
   resolvedTrace?: SectionTrace;
   geometry?: Geometry | null;
   onLocateCrossing?: (target: FocusTarget) => void;
+  onLocateTrace?: () => void;
 };
 
 const contourStatus = {
@@ -23,7 +24,7 @@ const contourStatus = {
 } as const;
 
 export function LensSelection({ name, projection, geometryPending, formatMeters,
-  resolvedTrace, geometry, onLocateCrossing }: LensSelectionProps) {
+  resolvedTrace, geometry, onLocateCrossing, onLocateTrace }: LensSelectionProps) {
   const measurements = projection && measureLens(projection);
   const crossings = resolvedTrace && geometry && !geometryPending
     ? findLensCrossings(resolvedTrace, geometry.wells) : null;
@@ -80,5 +81,6 @@ export function LensSelection({ name, projection, geometryPending, formatMeters,
         })}
       </ul>}
     </section>}
+    {onLocateTrace && <button type="button" className="three-locate" onClick={onLocateTrace}>Показать контур на исходнике</button>}
   </section>;
 }

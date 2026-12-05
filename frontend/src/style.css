@@ -357,6 +357,9 @@ tbody th button { background: transparent; border-color: transparent; padding-in
 .three-selection dt { color: var(--muted); }
 .three-selection dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .three-selection p { margin: 6px 0 0; color: var(--muted); font-size: .76rem; }
+.three-selection .hydro-ore { margin-top: 10px; padding-inline: 0; }
+.three-selection .hydro-ore dd { white-space: normal; }
+.three-source-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
 .three-locate { min-height: 30px; padding: 4px 8px; color: var(--accent); font-size: .77rem; }
 .three-diagnostics { margin: 10px 12px; color: var(--muted); font-size: .76rem; }
 .three-diagnostics summary { cursor: pointer; }

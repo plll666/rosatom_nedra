@@ -83,13 +83,6 @@ export function HydroOreDetails({
         <dd>{waterFormat.format(residual)} м{residual > .5 && ' · допуск 0,5 м превышен'}</dd>
       </div>}
     </dl>
-    {(observedPoint || tablePoint) && <div className="hydro-ore__links" role="group" aria-label="Показать воду на исходнике">
-      {observedPoint && <button type="button" className="layer-link" disabled={!canLocate}
-        onClick={() => onLocate({ point: observedPoint })}>Точка наблюдения на листе</button>}
-      {tablePoint && <button type="button" className="layer-link" disabled={!canLocate}
-        onClick={() => onLocate({ point: tablePoint })}>Расчётная точка по таблице</button>}
-    </div>}
-
     <h4>Оруденение</h4>
     <p>{legend?.title ?? 'Легенда не определена. Пороги категорий не подписаны.'}</p>
     <table aria-label="Интервалы оруденения из таблицы">
@@ -111,5 +104,11 @@ export function HydroOreDetails({
     {issues.size > 0 && <ul className="hydro-ore__review" aria-label="Геологическая проверка воды и оруденения">
       {[...issues].map(message => <li key={message}>{message}</li>)}
     </ul>}
+    {(observedPoint || tablePoint) && <div className="hydro-ore__links" role="group" aria-label="Показать воду на исходнике">
+      {observedPoint && <button type="button" className="layer-link" disabled={!canLocate}
+        onClick={() => onLocate({ point: observedPoint })}>Точка наблюдения на листе</button>}
+      {tablePoint && <button type="button" className="layer-link" disabled={!canLocate}
+        onClick={() => onLocate({ point: tablePoint })}>Расчётная точка по таблице</button>}
+    </div>}
   </section>;
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { layerRef, linkKey, type LayerCorrelation, type LayerRef, type SceneGroup, type SceneLayer, type SceneWell } from './sceneData';
 
 const groups = [
@@ -129,11 +130,10 @@ type SelectionProps = {
   well: SceneWell;
   layer: SceneLayer | undefined;
   formatMeters: (value: number | null) => string;
-  canLocate: boolean;
-  onLocate: () => void;
+  children: ReactNode;
 };
 
-export function ThreeSelection({ well, layer, formatMeters, canLocate, onLocate }: SelectionProps) {
+export function ThreeSelection({ well, layer, formatMeters, children }: SelectionProps) {
   const rows: readonly [name: string, value: number | null][] = layer ? [
     ['Отметка кровли', layer.topElevation],
     ['Отметка подошвы', layer.bottomElevation],
@@ -142,8 +142,6 @@ export function ThreeSelection({ well, layer, formatMeters, canLocate, onLocate 
     ['Мощность', layer.thickness],
   ] : [
     ['Отметка устья', well.mouthElevation],
-    ['Отметка забоя', well.bottomElevation],
-    ['Отметка воды', well.waterElevation],
   ];
 
   return <section className="three-selection" aria-label="Выбранный объект" aria-live="polite">
@@ -155,10 +153,7 @@ export function ThreeSelection({ well, layer, formatMeters, canLocate, onLocate 
     <dl>{rows.map(([name, value]) => <div key={name}>
       <dt>{name}</dt><dd>{value === null ? '—' : `${formatMeters(value)} м`}</dd>
     </div>)}</dl>
-    {layer && <>
-      <button type="button" className="three-locate" disabled={!canLocate}
-        aria-describedby={!canLocate ? 'three-no-position' : undefined} onClick={onLocate}>Показать на разрезе</button>
-      {!canLocate && <p id="three-no-position">Нет доступной привязки этого слоя к исходнику.</p>}
-    </>}
+    {layer && <p>Кровля и подошва из таблицы. Глубины и мощность рассчитаны по этим отметкам и устью.</p>}
+    {children}
   </section>;
 }
