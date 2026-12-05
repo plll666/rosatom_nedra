@@ -127,6 +127,7 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
           </li>}
           {showTraces && <li>
             <i className="traced" style={{ color: interpretationColors.traced }} aria-hidden="true" />Контур с листа
+            {traces.some(item => item.base) && <small className="borehole-scene__trace-note">(обводка поверх скважин)</small>}
           </li>}
         </ul>}
         <small>Расстояния между скважинами условные</small>

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { layerRef, linkKey, type LayerCorrelation, type SceneGroup, type SceneInterval, type SceneModel, type SceneSelection } from './sceneData';
 import type { projectTrace, SectionTrace } from './sectionTraces';
 
@@ -8,7 +11,7 @@ export type SceneHover = { text: string; x: number; y: number } | null;
 type Pickable = { mesh: THREE.Mesh; selection: SceneSelection; text: string; interval?: SceneInterval };
 type SectionObject = THREE.Line | THREE.Mesh;
 type CorrelationMesh = { object: SectionObject; text: string; numbers?: readonly string[]; trace?: SectionTrace;
-  link?: LayerCorrelation; key?: string };
+  link?: LayerCorrelation; key?: string; outlineHalo?: Line2 };
 type ViewWell = {
   number: string;
   x: number;
@@ -29,7 +32,7 @@ const front = new THREE.Vector3(0, 0, 1);
 const sameSelection = (a: SceneSelection | null, b: SceneSelection | null) =>
   a?.number === b?.number && a?.layerIndex === b?.layerIndex;
 
-export const interpretationColors = { proposed: '#53636a', confirmed: '#00766d', traced: '#a65b16' };
+export const interpretationColors = { proposed: '#53636a', confirmed: '#00766d', traced: '#8f4b12' };
 
 export function createBoreholeRenderer(
   host: HTMLDivElement,
@@ -78,10 +81,15 @@ export function createBoreholeRenderer(
   const selectedLine = new THREE.LineBasicMaterial({ color: 0x034b8c, depthTest: false });
   const selectedDash = new THREE.LineDashedMaterial({ color: 0x034b8c, dashSize: 1.65, gapSize: 1.1, depthTest: false });
   const traceLine = new THREE.LineBasicMaterial({ color: interpretationColors.traced });
-  const traceFill = new THREE.MeshBasicMaterial({ color: 0xde9b36, side: THREE.DoubleSide,
-    transparent: true, opacity: .72 });
+  const traceFill = new THREE.MeshBasicMaterial({ color: 0xf3ab42, side: THREE.DoubleSide,
+    transparent: true, opacity: .8, depthWrite: false });
   const selectedFill = new THREE.MeshBasicMaterial({ color: 0x59acd8, side: THREE.DoubleSide,
-    transparent: true, opacity: .78 });
+    transparent: true, opacity: .78, depthWrite: false });
+  // Only the annotation stroke is drawn through occluders. The fill stays on the section plane.
+  const outlineStyle = { transparent: true, depthTest: false, depthWrite: false, alphaToCoverage: true };
+  const bodyEdge = new LineMaterial({ ...outlineStyle, color: interpretationColors.traced, linewidth: 2.8 });
+  const selectedBodyEdge = new LineMaterial({ ...outlineStyle, color: 0x034b8c, linewidth: 3.5 });
+  const bodyHalo = new LineMaterial({ ...outlineStyle, color: 0xfff9e9, linewidth: 6, opacity: .96 });
   const root = new THREE.Group();
   scene.add(root);
   let grid: THREE.GridHelper | undefined;
@@ -277,9 +285,13 @@ export function createBoreholeRenderer(
         if (outline[0].equals(outline[outline.length - 1])) outline.pop();
         const shape = new THREE.Shape(outline.map(point => new THREE.Vector2(point.x, point.y)));
         const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), traceFill);
-        const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outline), traceLine);
-        root.add(fill, edge);
-        correlations.push({ object: fill, text, trace }, { object: edge, text, trace });
+        const outlineGeometry = new LineGeometry().setPositions(
+          [...outline, outline[0]].flatMap(point => [point.x, point.y, point.z]),
+        );
+        const edge = new Line2(outlineGeometry, bodyEdge);
+        const halo = new Line2(outlineGeometry, bodyHalo);
+        root.add(fill, halo, edge);
+        correlations.push({ object: fill, text, trace }, { object: edge, text, trace, outlineHalo: halo });
       } else {
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(top), traceLine);
         root.add(line);
@@ -299,10 +311,15 @@ export function createBoreholeRenderer(
   }
 
   function styleInterpretations() {
-    for (const { object, trace, link, key } of correlations) {
+    for (const { object, trace, link, key, outlineHalo } of correlations) {
       if (trace) {
-        object.material = trace.id === selectedTrace ?
-          (object instanceof THREE.Mesh ? selectedFill : selectedLine) : (object instanceof THREE.Mesh ? traceFill : traceLine);
+        const active = trace.id === selectedTrace;
+        if (outlineHalo) {
+          outlineHalo.renderOrder = active ? 12 : 10;
+          object.renderOrder = outlineHalo.renderOrder + 1;
+        }
+        object.material = outlineHalo ? (active ? selectedBodyEdge : bodyEdge) :
+          object instanceof THREE.Mesh ? (active ? selectedFill : traceFill) : (active ? selectedLine : traceLine);
       } else {
         object.material = key === selectedLink ? (link?.status ? selectedLine : selectedDash) :
           (link?.status ? confirmedMaterial : dashedMaterial);
@@ -314,6 +331,7 @@ export function createBoreholeRenderer(
     for (const correlation of correlations) {
       correlation.object.visible = correlation.trace ? visibleGroups.has('traces') : visibleGroups.has('correlations') &&
         !!correlation.numbers?.every(number => visibleWellNumbers.has(number));
+      if (correlation.outlineHalo) correlation.outlineHalo.visible = correlation.object.visible;
     }
     for (const well of wells) {
       well.group.visible = visibleWellNumbers.has(well.number);
@@ -591,7 +609,7 @@ export function createBoreholeRenderer(
       clearCorrelations();
       root.clear();
       for (const material of [...materials.values(), dashedMaterial, confirmedMaterial, selectedLine, selectedDash,
-        traceLine, traceFill, selectedFill,
+        traceLine, traceFill, selectedFill, bodyEdge, selectedBodyEdge, bodyHalo,
         shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
         outlineMaterial, hoverMaterial, hitMaterial, focusBracket.material]) material.dispose();
       for (const geometry of [cylinders, ring, stripe, bracketGeometry]) geometry.dispose();

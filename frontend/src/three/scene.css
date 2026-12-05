@@ -104,8 +104,10 @@
 .borehole-scene__key i.traced {
   height: 7px;
   border: 1px solid currentColor;
-  background: #e9b46b;
+  background: #f3ab42;
+  box-shadow: 0 0 0 1px #fff9e9;
 }
+.borehole-scene__key .borehole-scene__trace-note { margin-left: -2px; }
 .borehole-scene__key small { display: block; color: #546962; font-size: .69rem; }
 .borehole-scene__tooltip {
   position: absolute;
