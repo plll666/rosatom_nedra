@@ -338,6 +338,16 @@ tbody th button { background: transparent; border-color: transparent; padding-in
 .three-check i, .three-rock i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .three-selection { margin: 10px 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 5px; background: #f5f8f4; }
 .three-rock { display: flex; align-items: baseline; gap: 7px; color: var(--navy); font-size: .86rem; overflow-wrap: anywhere; }
+.three-lithology-legend { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: .79rem; }
+.three-lithology-legend summary { color: var(--navy); cursor: pointer; }
+.three-lithology-legend p { margin: 6px 0; color: var(--muted); }
+.three-lithology-legend table { font-size: inherit; }
+.three-lithology-legend th, .three-lithology-legend td { padding: 4px 6px; }
+.three-lithology-legend th:last-child, .three-lithology-legend td { text-align: right; }
+.three-lithology-legend .three-rock { font-size: inherit; }
+.three-lithology-legend .three-rock small { display: block; color: var(--accent); }
+.three-lithology-legend tbody tr.lithology-selected { background: #e4efe8; }
+.three-lithology-legend button { min-height: 28px; margin-top: 4px; padding: 3px 0; font-size: inherit; }
 .three-selection dl { margin: 7px 0; font-size: .79rem; }
 .three-selection dl > div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
 .three-selection dt { color: var(--muted); }

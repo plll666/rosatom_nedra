@@ -44,6 +44,48 @@ export function ThreeFilters({ wells, visibleWellNumbers, visibleGroups, oreThre
   </section>;
 }
 
+type LithologyLegendProps = {
+  wells: readonly SceneWell[];
+  visibleWellNumbers: ReadonlySet<string>;
+  showLayers: boolean;
+  selectedLayer?: SceneLayer;
+  onOpenSymbols: () => void;
+};
+
+export function ThreeLithologyLegend({ wells, visibleWellNumbers, showLayers, selectedLayer, onOpenSymbols }: LithologyLegendProps) {
+  const entries = new Map<string, { layer: SceneLayer; count: number }>();
+  if (showLayers) {
+    for (const well of wells) {
+      if (!visibleWellNumbers.has(well.number)) continue;
+      for (const layer of well.layers) {
+        const entry = entries.get(layer.lithology);
+        if (entry) entry.count++;
+        else entries.set(layer.lithology, { layer, count: 1 });
+      }
+    }
+  }
+  const rows = [...entries.values()].sort((a, b) => a.layer.description.localeCompare(b.layer.description, 'ru'));
+
+  return <details className="three-lithology-legend">
+    <summary>Легенда литологий</summary>
+    <p>Палитра 3D-модели. Штриховки исходного разреза смотрите в справочнике.</p>
+    {rows.length ? <table>
+      <thead><tr><th scope="col">Порода</th><th scope="col">Интервалы</th></tr></thead>
+      <tbody>{rows.map(({ layer, count }) => {
+        const selected = layer.lithology === selectedLayer?.lithology;
+        return <tr className={selected ? 'lithology-selected' : undefined} key={layer.lithology}>
+          <th scope="row"><span className="three-rock">
+            <i style={{ backgroundColor: layer.color }} aria-hidden="true" />
+            <span>{layer.description}{selected && <small>Выбранный слой</small>}</span>
+          </span></th>
+          <td>{count}</td>
+        </tr>;
+      })}</tbody>
+    </table> : <p>{showLayers ? 'Нет видимых интервалов.' : 'Слои скрыты фильтром.'}</p>}
+    <button className="quiet" type="button" onClick={onOpenSymbols}>Условные обозначения</button>
+  </details>;
+}
+
 type LinkPanelProps = {
   links: LayerCorrelation[]; linking: boolean; first?: LayerRef; message: string; selected?: string;
   start: (first?: LayerRef, replace?: LayerCorrelation) => void; cancel: () => void;

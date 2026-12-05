@@ -7,7 +7,7 @@ import { demoTrace, isLens, projectTrace, resolveTrace, type SectionTrace } from
 import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
 import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, type LayerCorrelation, type LayerRef,
   type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
-import { LinkPanel, ThreeFilters, ThreeSelection } from './three/ThreeDetails';
+import { LinkPanel, ThreeFilters, ThreeLithologyLegend, ThreeSelection } from './three/ThreeDetails';
 import './style.css';
 
 const BoreholeScene = lazy(() => import('./three/BoreholeScene'));
@@ -657,6 +657,9 @@ function App() {
           {isThree && currentGeometry && <>
             <ThreeFilters wells={sceneModel.wells} visibleWellNumbers={visibleWellNumbers}
               visibleGroups={visibleGroups} oreThresholds={thresholds} onWellChange={toggleWell} onGroupChange={toggleGroup} />
+            {!!sceneModel.wells.length && <ThreeLithologyLegend key={`${project.id}:${page}`} wells={sceneModel.wells}
+              visibleWellNumbers={visibleWellNumbers} showLayers={visibleGroups.has('layers')} selectedLayer={selectedSceneLayer}
+              onOpenSymbols={() => setShowLegend(true)} />}
             {sceneModel.wells.length >= 2 && <LinkPanel links={sceneModel.correlations} linking={!!linkDraft} first={linkDraft?.first}
               selected={activeLink} message={linkMessage} start={(first, replace) => {
                 if (traceMode) return;
