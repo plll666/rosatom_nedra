@@ -2,14 +2,16 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent, t
 import { createRoot } from 'react-dom/client';
 import { Brand, Footer } from './Brand';
 import { Legend } from './Legend';
-import { SectionImage } from './SectionImage';
+import { SectionImage, type OverlayLink, type TraceMode } from './SectionImage';
+import { demoTrace, isLens, projectTrace, resolveTrace, type SectionTrace } from './three/sectionTraces';
 import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
-import { buildSceneModel, type SceneGroup, type SceneSelection } from './three/sceneData';
-import { ThreeFilters, ThreeSelection } from './three/ThreeDetails';
+import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, type LayerCorrelation, type LayerRef,
+  type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
+import { LinkPanel, ThreeFilters, ThreeSelection } from './three/ThreeDetails';
 import './style.css';
 
 const BoreholeScene = lazy(() => import('./three/BoreholeScene'));
-const defaultSceneGroups: ReadonlySet<SceneGroup> = new Set(['layers', 'water', 'ore']);
+const defaultSceneGroups: ReadonlySet<SceneGroup> = new Set(['layers', 'correlations', 'traces', 'water', 'ore']);
 type Interval = { top: number | null; bottom: number | null };
 type Layer = { bottom_elevation: number | null; description: string };
 type Well = { number: string; mouth_elevation: number | null; water_elevation: number | null;
@@ -18,7 +20,7 @@ type Table = { boreholes: Well[] };
 type WellField = 'number' | 'mouth' | 'water' | 'layerCount';
 type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table };
 type GeometryResult = { project: Project; page: number; revision: number; value: Geometry | null; failed: boolean };
-type View = 'source' | 'three';
+type View = 'source' | 'three' | 'compare';
 const emptyInterval = () => ({ top: null, bottom: null });
 const number = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const meters = (value: number | null) => value === null ? '—' : number.format(value);
@@ -73,6 +75,15 @@ function App() {
   const [visibleGroups, setVisibleGroups] = useState(defaultSceneGroups);
   const [editing, setEditing] = useState<Well>();
   const [placement, setPlacement] = useState<LayerPlacement>();
+  const [traceMode, setTraceMode] = useState<TraceMode>();
+  const [traceEdit, setTraceEdit] = useState<SectionTrace>();
+  const [activeTrace, setActiveTrace] = useState<string>();
+  const [savedTraces, setSavedTraces] = useState<SectionTrace[]>([]);
+  const [linkDecisions, setLinkDecisions] = useState<LinkDecision[]>([]);
+  const [linkDraft, setLinkDraft] = useState<{ first?: LayerRef; replace?: LayerCorrelation }>();
+  const [activeLink, setActiveLink] = useState<string>();
+  const [linkMessage, setLinkMessage] = useState('');
+  const [overlayOpacity, setOverlayOpacity] = useState(.75);
   const [showLegend, setShowLegend] = useState(false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
@@ -84,8 +95,21 @@ function App() {
   const geometry = currentGeometry?.value ?? null;
   const rows = project?.table.boreholes ?? [];
   const hasMissing = rows.some(needsReview);
-  const isThree = view === 'three';
-  const sceneModel = useMemo(() => buildSceneModel(project?.table.boreholes ?? [], geometry, project?.page_count ?? 1), [project, geometry]);
+  const isThree = view !== 'source';
+  const comparing = view === 'compare';
+  const baseModel = useMemo(() => buildSceneModel(project?.table.boreholes ?? [], geometry, project?.page_count ?? 1), [project, geometry]);
+  const sceneModel = useMemo(() => ({ ...baseModel, correlations: interpretCorrelations(baseModel, linkDecisions) }),
+    [baseModel, linkDecisions]);
+  const traceKey = project && `nedra:section-traces:v1:${project.demo ? 'demo' : project.id}:${page}`;
+  const traces = useMemo(() => {
+    const items = project?.demo && page === 1 && !savedTraces.some(item => item.id === demoTrace.id) ?
+      [demoTrace, ...savedTraces] : savedTraces;
+    return items.map(trace => resolveTrace(trace, geometry));
+  }, [project?.demo, page, savedTraces, geometry]);
+  const projectedTraces = useMemo(() => traces.flatMap(trace => {
+    const projected = projectTrace(trace, geometry, sceneModel.wells);
+    return projected ? [projected] : [];
+  }), [traces, geometry, sceneModel]);
   const visibleWellNumbers = useMemo(() => new Set(sceneModel.wells.filter(well => !hiddenWells.has(well.number))
     .map(well => well.number)), [sceneModel, hiddenWells]);
   const selectedRow = selection === null ? undefined : rows[selection];
@@ -99,6 +123,94 @@ function App() {
   const waterDepth = selectedGeometry?.water && selectedGeometry.rms_m != null
     ? (selectedGeometry.water.y - selectedGeometry.mouth.y) * selectedGeometry.m_per_px : null;
   const imageUrl = page === 1 ? project?.image_url : `/api/projects/${project?.id}/pages/${page}`;
+  const selectedTrace = traces.find(trace => trace.id === activeTrace);
+
+  useEffect(() => {
+    setActiveTrace(undefined);
+    setActiveLink(undefined);
+    setLinkDraft(undefined);
+    setLinkMessage('');
+    try {
+      setSavedTraces(traceKey ? JSON.parse(localStorage.getItem(traceKey) ?? '[]') : []);
+    } catch { setSavedTraces([]); }
+    try {
+      setLinkDecisions(traceKey ? JSON.parse(localStorage.getItem(`${traceKey}:links`) ?? '[]') : []);
+    } catch { setLinkDecisions([]); }
+  }, [traceKey]);
+
+  function beginTrace(mode: TraceMode) {
+    chooseView('source');
+    setTraceEdit(undefined);
+    setLinkDraft(undefined);
+    setTraceMode(mode);
+  }
+
+  function editTrace(trace: SectionTrace) {
+    locateTrace(trace);
+    setLinkDraft(undefined);
+    setTraceEdit(trace);
+    setTraceMode(isLens(trace) ? 'lens' : trace.base ? 'ribbon' : 'contact');
+  }
+
+  function saveTrace(trace: SectionTrace) {
+    if (!traceKey) return;
+    if (!projectTrace(trace, geometry, sceneModel.wells)) {
+      throw new Error('Весь контур должен находиться между скважинами с рабочей привязкой к листу.');
+    }
+    const next = [...savedTraces.filter(item => item.id !== trace.id), trace];
+    try { localStorage.setItem(traceKey, JSON.stringify(next)); }
+    catch { throw new Error('В этом браузере не удалось сохранить разметку.'); }
+    setSavedTraces(next);
+    setActiveTrace(trace.id);
+    if (!comparing) chooseView('three', true);
+  }
+
+  function locateTrace(trace: SectionTrace) {
+    if (traceMode) return;
+    setActiveTrace(trace.id);
+    setActiveLink(undefined);
+    if (!comparing) chooseView('source');
+    locate({ point: trace.roof[0], bottom: trace.roof[trace.roof.length - 1] });
+  }
+
+  function endpoints(link: LayerCorrelation) {
+    return [layerRef(link.leftWell, link.left), layerRef(link.rightWell, link.right)] as const;
+  }
+
+  function saveLinks(next: LinkDecision[]) {
+    if (!traceKey) return false;
+    try { localStorage.setItem(`${traceKey}:links`, JSON.stringify(next)); }
+    catch { setLinkMessage('Браузер не смог сохранить решение. Повторите попытку.'); return false; }
+    setLinkDecisions(next);
+    return true;
+  }
+
+  function decideLink(link: LayerCorrelation, status: LinkDecision['status'] | 'reset') {
+    const [a, b] = endpoints(link), id = linkKey(a, b);
+    const next = status === 'reset' ? linkDecisions.filter(item => linkKey(item.a, item.b) !== id) :
+      updateLink(linkDecisions, { a, b, status });
+    if (!saveLinks(next)) return;
+    setActiveLink(status === 'rejected' ? undefined : id);
+    setLinkMessage(status === 'confirmed' ? 'Связь подтверждена.' : status === 'rejected' ? 'Связь отклонена.' : 'Решение сброшено.');
+  }
+
+  function selectLinkLayer(selection: SceneSelection) {
+    if (!linkDraft || selection.layerIndex === undefined) return;
+    const well = sceneModel.wells.find(well => well.number === selection.number);
+    const layer = well?.layers.find(layer => layer.index === selection.layerIndex);
+    if (!well || !layer) return;
+    const b = layerRef(well, layer), a = linkDraft.first;
+    if (!a) { setLinkDraft({ first: b }); setLinkMessage(''); return; }
+    if (a.number === b.number) { setLinkMessage('Выберите слой в другой скважине.'); return; }
+    const id = linkKey(a, b);
+    const replaced = linkDraft.replace && endpoints(linkDraft.replace);
+    const next = replaced && linkKey(...replaced) !== id ?
+      updateLink(linkDecisions, { a: replaced[0], b: replaced[1], status: 'rejected' }) : linkDecisions;
+    if (!saveLinks(updateLink(next, { a, b, status: 'confirmed' }))) return;
+    setLinkDraft(undefined);
+    setActiveLink(id);
+    setLinkMessage('Связь подтверждена.');
+  }
 
   function showProject(next: Project) {
     setProject(next); setPage(1); setZoom(next.demo ? 1.5 : 1); setSelection(0); setImageFailed(false); setPlacement(undefined);
@@ -137,15 +249,16 @@ function App() {
     setHighlighted({ ...target, tick: ++focusSequence.current });
   }
 
-  function chooseView(next: View) {
-    if (next === 'three' && (!project || placement)) return;
+  function chooseView(next: View, afterTrace = false) {
+    if (next === 'three' && (!project || placement || (traceMode && !afterTrace))) return;
+    if (next === 'compare' && (!project || placement || imageFailed)) return;
     setHoveredWell(undefined);
     if (next === 'three') setHighlighted(undefined);
     setView(next);
   }
 
   function locateOnSource(target: FocusTarget) {
-    if (isThree) chooseView('source');
+    if (view === 'three') chooseView('source');
     locate(target);
   }
 
@@ -157,7 +270,7 @@ function App() {
   }
 
   function choosePage(next: number) {
-    if (placement) return;
+    if (placement || traceMode) return;
     setPage(next);
     setImageFailed(false);
     setSelectedLayerIndex(undefined);
@@ -166,10 +279,10 @@ function App() {
   }
 
   function selectWell(index: number) {
-    if (placement) return;
+    if (placement || traceMode) return;
     setSelection(index);
     setSelectedLayerIndex(undefined);
-    if (isThree) return;
+    if (view === 'three') return;
     const position = geometry?.wells.find(well => well.number === rows[index].number);
     if (position) locate({ point: position.mouth, bottom: position.bottom });
     else setHighlighted(undefined);
@@ -185,6 +298,13 @@ function App() {
     if (index === -1) return;
     setSelection(index);
     setSelectedLayerIndex(next.layerIndex);
+    setActiveTrace(undefined);
+    setActiveLink(undefined);
+    selectLinkLayer(next);
+    if (comparing && next.layerIndex !== undefined) {
+      const position = layerPosition(next.number, next.layerIndex);
+      if (position) setHighlighted({ point: position, tick: ++focusSequence.current });
+    }
   }
 
   function toggleWell(number: string, visible: boolean) {
@@ -215,6 +335,31 @@ function App() {
 
   const selectedLayerPosition = selected && selectedSceneLayer && layerPosition(selected.number, selectedSceneLayer.index);
 
+  function overlayLink(link: LayerCorrelation): OverlayLink | undefined {
+    const midpoint = (ref: LayerRef) => {
+      const top = ref.index === 0 ? geometry?.wells.find(well => well.number === ref.number)?.mouth :
+        layerPosition(ref.number, ref.index - 1);
+      const bottom = layerPosition(ref.number, ref.index);
+      return top && bottom ? { x: (top.x + bottom.x) / 2, y: (top.y + bottom.y) / 2 } : undefined;
+    };
+    const [a, b] = endpoints(link);
+    const start = midpoint(a), end = midpoint(b);
+    return start && end ? { id: linkKey(a, b), start, end, confirmed: link.status === 'confirmed' } : undefined;
+  }
+
+  function focusLink(link: LayerCorrelation) {
+    setActiveLink(linkKey(...endpoints(link)));
+    setActiveTrace(undefined);
+    const points = overlayLink(link);
+    if (comparing && points) setHighlighted({ point: points.start, bottom: points.end, tick: ++focusSequence.current });
+  }
+
+  const overlayLinks = comparing && visibleGroups.has('correlations') ? sceneModel.correlations.flatMap(link => {
+    if (link.status === 'rejected' || !visibleWellNumbers.has(link.leftWell.number) || !visibleWellNumbers.has(link.rightWell.number)) return [];
+    const points = overlayLink(link);
+    return points ? [points] : [];
+  }) : [];
+
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label); setError(''); setNotice(''); setConflict(false);
     try { await action(); } catch (problem) {
@@ -225,7 +370,7 @@ function App() {
   }
 
   function upload(file?: File) {
-    if (!file || busy || placement || editing) return;
+    if (!file || busy || placement || traceMode || editing) return;
     void run('Загрузка файла…', async () => {
       const body = new FormData(); body.append('file', file);
       showProject(await request<Project>('/api/projects', { method: 'POST', body }));
@@ -313,9 +458,9 @@ function App() {
   }
 
   const fileActions = <div className="actions">
-    <button className="primary" disabled={!!busy || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
-    <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
-    {project && !isThree && <button className="create-three" disabled={!!busy || !!placement || !!editing}
+    <button className="primary" disabled={!!busy || !!placement || !!traceMode || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
+    <button className="quiet" disabled={!!busy || !!placement || !!traceMode || !!editing} onClick={openSample}>Открыть пример</button>
+    {project && !isThree && <button className="create-three" disabled={!!busy || !!placement || !!traceMode || !!editing}
       title={placement ? 'Сначала сохраните или отмените положение точки' : undefined}
       onClick={() => chooseView('three')}><Icon name="cube" />Создать 3D-модель</button>}
   </div>;
@@ -334,19 +479,39 @@ function App() {
         <p>Выберите файл на компьютере или перетащите его сюда.</p>
         {fileActions}
         <small>JPG, PNG, TIFF, BMP, PDF</small>
-      </section> : <div className={`workspace${editing ? ' editing-workspace' : ''}${isThree ? ' is-three' : ''}`}>
+      </section> : <div className={`workspace${editing ? ' editing-workspace' : ''}${isThree ? ' is-three' : ''}${comparing ? ' is-comparing' : ''}`}>
         <section className="panel drawing" onDragOver={event => event.preventDefault()} onDrop={dropDrawing}>
           <div className="panel-head drawing-head"><Icon name="image" /><div className="drawing-title"><h2 title={project.file_name}>{project.file_name}</h2>
             {project.demo && <span>Учебный пример</span>}</div>
             <div className="drawing-tabs" role="group" aria-label="Вид разреза">
-              <button type="button" aria-pressed={!isThree} onClick={() => chooseView('source')}>Исходник</button>
-              <button type="button" aria-pressed={isThree} disabled={!!placement}
+              <button type="button" aria-pressed={view === 'source'} onClick={() => chooseView('source')}>Исходник</button>
+              <button type="button" aria-pressed={view === 'three'} disabled={!!placement || !!traceMode}
                 title={placement ? 'Сначала сохраните или отмените положение точки' : undefined}
                 onClick={() => chooseView('three')}>3D-разрез</button>
+              <button type="button" aria-pressed={comparing} disabled={!!placement || !!traceMode || imageFailed}
+                onClick={() => chooseView('compare')}>Сверить с листом</button>
             </div>
             <button className="quiet legend-button" type="button" onClick={() => setShowLegend(true)}>Условные обозначения</button>
           </div>
-          {isThree ? <div className="three-main">
+          {!!geometry && geometry.wells.length >= 2 && !imageFailed && <div className="drawing-tools trace-tools">
+            <div role="group" aria-label="Разметка геологических границ">
+              <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy} onClick={() => beginTrace('lens')}>Разметить линзу</button>
+              <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy} onClick={() => beginTrace('ribbon')}>Разметить пласт</button>
+              <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy} onClick={() => beginTrace('contact')}>Разметить границу</button>
+            </div>
+            {!!traces.length && <select aria-label="Показать контур на исходнике" value={activeTrace ?? ''}
+              disabled={!!traceMode || !!placement} onChange={event => {
+                const trace = traces.find(item => item.id === event.currentTarget.value);
+                if (trace) locateTrace(trace);
+              }}>
+              <option value="" disabled>Показать контур на исходнике</option>
+              {traces.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
+            </select>}
+            {selectedTrace && <button type="button" disabled={!!traceMode || !!placement || !!editing || !!busy}
+              onClick={() => editTrace(selectedTrace)}>{isLens(selectedTrace) ? 'Редактировать линзу' : 'Редактировать контур'}</button>}
+          </div>}
+          <div className={comparing ? 'section-panes side-by-side' : 'section-panes'}>
+          {isThree && <div className="three-main">
             {!currentGeometry ? <div className="empty three-empty" role="status"><strong>Загружаем данные разреза…</strong></div> :
               !sceneModel.wells.length ? <div className="empty three-empty">
                 <Icon name="cube" />
@@ -356,22 +521,36 @@ function App() {
                 <button type="button" onClick={() => chooseView('source')}>К исходнику</button>
               </div> : <Suspense fallback={<div className="empty three-empty" role="status"><strong>Открываем 3D-разрез…</strong></div>}>
                 <BoreholeScene key={`${project.id}:${page}`} model={sceneModel} visibleWellNumbers={visibleWellNumbers}
-                  visibleGroups={visibleGroups} selection={sceneSelection} onSelect={selectScene} />
+                  visibleGroups={visibleGroups} selection={sceneSelection} onSelect={selectScene}
+                  traces={projectedTraces} onTraceSelect={locateTrace} activeTrace={activeTrace}
+                  activeLink={activeLink} onLinkSelect={focusLink} />
               </Suspense>}
-          </div> : imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}`} src={imageUrl} page={page} projectId={project.id}
+          </div>}
+          {(comparing || !isThree) && <div className="source-pane">{imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}:${traceEdit?.id ?? ''}`} src={imageUrl} page={page} projectId={project.id}
             zoom={zoom} failed={() => { setImageFailed(true); setPlacement(undefined); }}
             onSaved={() => setLayerPointVersion(value => value + 1)} geometry={geometry} selected={hoveredWell ?? selected?.number}
             placement={placement} stopPlacement={() => setPlacement(undefined)}
+            traces={comparing && !visibleGroups.has('traces') ? [] : traces} activeTrace={activeTrace}
+            traceMode={traceMode} traceEdit={traceEdit} stopTrace={() => { setTraceMode(undefined); setTraceEdit(undefined); }} onTraceSave={saveTrace}
+            overlayLinks={overlayLinks} overlayOpacity={comparing ? overlayOpacity : 1} activeLink={activeLink}
+            onLayerSelect={comparing ? (number, layerIndex) => selectScene({ number, layerIndex }) : undefined}
+            onTraceSelect={locateTrace} onLinkSelect={id => {
+              const link = sceneModel.correlations.find(link => linkKey(...endpoints(link)) === id);
+              if (link) focusLink(link);
+            }}
             onHover={setHoveredWell} highlighted={highlighted} scaleControls={<div className="zoom" role="group" aria-label="Масштаб чертежа">
               <button title="Уменьшить" aria-label="Уменьшить" disabled={zoom <= 1} onClick={() => setZoom(Math.max(1, zoom / 1.5))}><Icon name="minus" /></button>
               <button title="По ширине панели" aria-label="По ширине панели" onClick={() => setZoom(1)}><Icon name="fit" /><span>{zoom === 1 ? 'По ширине' : `${Math.round(zoom * 100)}%`}</span></button>
               <button title="Увеличить" aria-label="Увеличить" disabled={zoom >= 6} onClick={() => setZoom(Math.min(6, zoom * 1.5))}><Icon name="plus" /></button>
+              {comparing && <label className="overlay-slider">Прозрачность наложения <input type="range" min="0" max="1" step=".05"
+                value={overlayOpacity} onChange={event => setOverlayOpacity(Number(event.currentTarget.value))} /></label>}
             </div>} /> :
-             <div className="viewer"><div className="empty"><Icon name="image" /><strong>Не удалось открыть страницу</strong><p>Попробуйте выбрать другую страницу или загрузить файл заново.</p></div></div>}
+             <div className="viewer"><div className="empty"><Icon name="image" /><strong>Не удалось открыть страницу</strong><p>Попробуйте выбрать другую страницу или загрузить файл заново.</p></div></div>}</div>}
+          </div>
           {(!isThree || project.page_count > 1) && <div className="panel-foot"><span>{isThree ? '' : 'Исходный лист'}</span>{project.page_count > 1 && <div className="pager">
-            <button disabled={page === 1 || !!busy || !!placement} onClick={() => choosePage(page - 1)} aria-label="Предыдущая страница">‹</button>
+            <button disabled={page === 1 || !!busy || !!placement || !!traceMode} onClick={() => choosePage(page - 1)} aria-label="Предыдущая страница">‹</button>
             <span>Страница {page} из {project.page_count}</span>
-            <button disabled={page === project.page_count || !!busy || !!placement} onClick={() => choosePage(page + 1)} aria-label="Следующая страница">›</button>
+            <button disabled={page === project.page_count || !!busy || !!placement || !!traceMode} onClick={() => choosePage(page + 1)} aria-label="Следующая страница">›</button>
           </div>}</div>}
         </section>
         <section className="panel data-panel">
@@ -387,6 +566,12 @@ function App() {
           {isThree && currentGeometry && <>
             <ThreeFilters wells={sceneModel.wells} visibleWellNumbers={visibleWellNumbers}
               visibleGroups={visibleGroups} onWellChange={toggleWell} onGroupChange={toggleGroup} />
+            {sceneModel.wells.length >= 2 && <LinkPanel links={sceneModel.correlations} linking={!!linkDraft} first={linkDraft?.first}
+              selected={activeLink} message={linkMessage} start={(first, replace) => {
+                if (traceMode) return;
+                setVisibleGroups(previous => new Set([...previous, 'layers', 'correlations']));
+                setLinkMessage(''); setLinkDraft({ first, replace });
+              }} cancel={() => { setLinkDraft(undefined); setLinkMessage(''); }} decide={decideLink} focus={focusLink} />}
             {selectedSceneWell && <ThreeSelection well={selectedSceneWell} layer={selectedSceneLayer}
               formatMeters={meters} canLocate={!!selectedLayerPosition && !imageFailed}
               onLocate={() => { if (selectedLayerPosition) locateOnSource({ point: selectedLayerPosition }); }} />}
@@ -443,7 +628,7 @@ function App() {
                   const inScene = visibleGroups.has('layers') && selectedSceneWell?.layers.some(item => item.index === index);
                   const layerSelected = isThree && selectedSceneLayer?.index === index;
                   return <tr key={index} className={layerSelected ? 'selected' : undefined}><td>{index + 1}</td><td>{elevation === null ? <Missing field={`подошва слоя ${index + 1}`} /> : <>
-                    {isThree ? (inScene ? <button className="layer-link" aria-pressed={layerSelected} onClick={() => setSelectedLayerIndex(index)}
+                    {isThree ? (inScene ? <button className="layer-link" aria-pressed={layerSelected} onClick={() => selectScene({ number: selected.number, layerIndex: index })}
                       aria-label={`Выбрать слой ${index + 1}: подошва ${value} м`}>{value}</button> : value) :
                       (position && !imageFailed ? <button className="layer-link" disabled={!!placement} onClick={() => {
                         setSelectedLayerIndex(index);
@@ -455,7 +640,7 @@ function App() {
                       onClick={() => { setSelectedLayerIndex(index); locateOnSource({ point: position }); }}>
                       На чертеже
                     </button>}
-                    {!isThree && !imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!busy}
+                    {!isThree && !imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!traceMode || !!busy}
                       aria-label={`${position ? 'Уточнить' : 'Указать'} подошву слоя ${index + 1} на чертеже`}
                       onClick={() => { setHighlighted(undefined); setPlacement({ number: selected.number, index, elevation }); }}>
                       {position ? 'Уточнить точку' : 'Указать на чертеже'}

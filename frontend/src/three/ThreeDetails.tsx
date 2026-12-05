@@ -1,7 +1,9 @@
-import type { SceneGroup, SceneLayer, SceneWell } from './sceneData';
+import { layerRef, linkKey, type LayerCorrelation, type LayerRef, type SceneGroup, type SceneLayer, type SceneWell } from './sceneData';
 
 const groups = [
   { id: 'layers', label: 'Слои', color: '#b8a585' },
+  { id: 'correlations', label: 'Связи слоёв', color: '#3e6971' },
+  { id: 'traces', label: 'Контуры с листа', color: '#bf852c' },
   { id: 'water', label: 'Вода', color: '#3581ae' },
   { id: 'ore', label: 'Оруденение ≥ 0,01%', color: '#b84840' },
   { id: 'lowOre', label: 'Оруденение < 0,01%', color: '#597a59' },
@@ -38,6 +40,45 @@ export function ThreeFilters({ wells, visibleWellNumbers, visibleGroups, onWellC
         {group.label}
       </label>)}
     </fieldset>
+  </section>;
+}
+
+type LinkPanelProps = {
+  links: LayerCorrelation[]; linking: boolean; first?: LayerRef; message: string; selected?: string;
+  start: (first?: LayerRef, replace?: LayerCorrelation) => void; cancel: () => void;
+  decide: (link: LayerCorrelation, status: 'confirmed' | 'rejected' | 'reset') => void;
+  focus: (link: LayerCorrelation) => void;
+};
+
+export function LinkPanel({ links, linking, first, message, selected, start, cancel, decide, focus }: LinkPanelProps) {
+  return <section className="three-selection link-panel" aria-label="Корреляция слоёв">
+    <h3>Корреляция слоёв</h3>
+    {linking ? <>
+      <p role="status">{first ? `Выбрано: № ${first.number}, слой ${first.index + 1}. Выберите слой другой скважины.` :
+        'Выберите первый слой на модели или в таблице.'}</p>
+      <button type="button" onClick={cancel}>Отменить выбор</button>
+    </> : <button type="button" onClick={() => start()}>Связать слои</button>}
+    {message && <p role="status">{message}</p>}
+    <details>
+      <summary>Предложения и решения ({links.length})</summary>
+      {links.map(link => {
+        const { left, leftWell, right, rightWell, status } = link;
+        const a = layerRef(leftWell, left), b = layerRef(rightWell, right);
+        const id = linkKey(a, b);
+        return <div className={selected === id ? 'link-row selected' : 'link-row'} key={id}>
+          <button type="button" className="layer-link" onClick={() => focus(link)}>
+            {leftWell.number} · {left.index + 1} ↔ {rightWell.number} · {right.index + 1}
+          </button>
+          <span>{status === 'confirmed' ? 'Подтверждена' : status === 'rejected' ? 'Отклонена' : 'Предложение'}</span>
+          <div className="link-actions">
+            {status !== 'confirmed' && <button type="button" onClick={() => decide(link, 'confirmed')}>Принять</button>}
+            {status !== 'rejected' && <button type="button" onClick={() => decide(link, 'rejected')}>Отклонить</button>}
+            <button type="button" onClick={() => start(a, link)}>Перепривязать</button>
+            {status && <button type="button" onClick={() => decide(link, 'reset')}>Сбросить</button>}
+          </div>
+        </div>;
+      })}
+    </details>
   </section>;
 }
 

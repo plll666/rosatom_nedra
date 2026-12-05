@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createBoreholeRenderer } from './sceneRenderer';
 import type { CameraView, SceneHover } from './sceneRenderer';
-import type { SceneGroup, SceneModel, SceneSelection } from './sceneData';
+import type { LayerCorrelation, SceneGroup, SceneModel, SceneSelection } from './sceneData';
+import type { projectTrace, SectionTrace } from './sectionTraces';
 import './scene.css';
 
 type Props = {
@@ -10,25 +11,38 @@ type Props = {
   visibleGroups: ReadonlySet<SceneGroup>;
   selection: SceneSelection | null;
   onSelect: (selection: SceneSelection | null) => void;
+  traces: readonly NonNullable<ReturnType<typeof projectTrace>>[];
+  onTraceSelect: (trace: SectionTrace) => void;
+  onLinkSelect: (link: LayerCorrelation) => void;
+  activeTrace?: string;
+  activeLink?: string;
 };
 
 const cameraViews: ReadonlyArray<[CameraView, string]> = [
   ['fit', 'Вписать'], ['front', 'Вид спереди'], ['isometric', 'Изометрия'],
 ];
 
-export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups, selection, onSelect }: Props) {
+export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups, selection, onSelect, traces,
+  onTraceSelect, onLinkSelect, activeTrace, activeLink }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
   const dispatch = useRef(onSelect);
+  const dispatchTrace = useRef(onTraceSelect);
+  const dispatchLink = useRef(onLinkSelect);
   const renderer = useRef<ReturnType<typeof createBoreholeRenderer> | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [autoRotate, setAutoRotate] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const hasWells = model.wells.length > 0;
   const hasVisibleWells = model.wells.some(well => visibleWellNumbers.has(well.number));
+  const showCorrelations = visibleGroups.has('correlations');
+  const hasVisibleCorrelations = model.correlations.some(({ leftWell, rightWell, status }) => status !== 'rejected' &&
+    visibleWellNumbers.has(leftWell.number) && visibleWellNumbers.has(rightWell.number));
 
   useEffect(() => { dispatch.current = onSelect; }, [onSelect]);
+  useEffect(() => { dispatchTrace.current = onTraceSelect; }, [onTraceSelect]);
+  useEffect(() => { dispatchLink.current = onLinkSelect; }, [onLinkSelect]);
 
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -55,7 +69,8 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
     };
     let current: ReturnType<typeof createBoreholeRenderer>;
     try {
-      current = createBoreholeRenderer(viewport, labels.current, value => dispatch.current(value),
+      current = createBoreholeRenderer(viewport, labels.current, value => dispatch.current(value), trace => dispatchTrace.current(trace),
+        link => dispatchLink.current(link),
         updateHover, () => setUnavailable(true));
     } catch {
       setUnavailable(true);
@@ -73,18 +88,22 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
   }, [visibleWellNumbers, visibleGroups, hasWells, unavailable]);
 
   useEffect(() => {
-    renderer.current?.setModel(model);
-  }, [model, hasWells, unavailable]);
+    renderer.current?.setModel(model, traces);
+  }, [model, traces, hasWells, unavailable]);
 
   useEffect(() => {
     renderer.current?.setSelection(selection);
   }, [selection, hasWells, unavailable]);
 
   useEffect(() => {
+    renderer.current?.setInterpretationSelection(activeTrace, activeLink);
+  }, [activeTrace, activeLink, hasWells, unavailable]);
+
+  useEffect(() => {
     renderer.current?.setAutoRotate(autoRotate && !reduceMotion && hasVisibleWells);
   }, [autoRotate, reduceMotion, hasVisibleWells, hasWells, unavailable]);
 
-  return <section className="borehole-scene" aria-label="Трёхмерный вид скважин">
+  return <section className="borehole-scene" aria-label="Трёхмерный геологический разрез">
     {hasWells && !unavailable && <>
       <div className="borehole-scene__viewport" ref={host}>
         <div className="borehole-scene__labels" ref={labels} />
@@ -97,7 +116,13 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
         {!reduceMotion && <button type="button" disabled={!hasVisibleWells} aria-pressed={autoRotate}
           onClick={() => setAutoRotate(active => !active)}>Автовращение</button>}
       </div>
-      <span className="borehole-scene__scale">Расстановка скважин условная</span>
+      <span className="borehole-scene__scale">
+        Расстояния между скважинами условные
+        {showCorrelations && (hasVisibleCorrelations
+          ? ' · Пунктир — предложения · Сплошная линия — подтверждённые связи'
+          : ' · Для видимых скважин нет подходящих связей')}
+        {!!traces.length && visibleGroups.has('traces') && ' · Охра — контуры с листа'}
+      </span>
       {!hasVisibleWells && <p className="borehole-scene__message" role="status">Выберите скважины в фильтре</p>}
     </>}
     {unavailable && <p className="borehole-scene__message" role="status">

@@ -1,4 +1,4 @@
-export type SceneGroup = 'layers' | 'water' | 'ore' | 'lowOre';
+export type SceneGroup = 'layers' | 'correlations' | 'traces' | 'water' | 'ore' | 'lowOre';
 export type SceneSelection = { number: string; layerIndex?: number };
 
 export type SceneInterval = { topElevation: number; bottomElevation: number };
@@ -9,6 +9,7 @@ export type SceneLayer = SceneInterval & {
   topDepth: number;
   bottomDepth: number;
   thickness: number;
+  lithology: string;
 };
 
 export type SceneWell = {
@@ -25,9 +26,64 @@ export type SceneWell = {
 
 export type SceneModel = {
   wells: SceneWell[];
+  correlations: LayerCorrelation[];
   diagnostics: string[];
   needsPageGeometry: boolean;
 };
+
+export type LayerCorrelation = {
+  leftWell: SceneWell;
+  rightWell: SceneWell;
+  left: SceneLayer;
+  right: SceneLayer;
+  status?: 'confirmed' | 'rejected';
+};
+
+export type LayerRef = { number: string; index: number; top: number; bottom: number; lithology: string };
+export type LinkDecision = { a: LayerRef; b: LayerRef; status: 'confirmed' | 'rejected' };
+
+export function layerRef(well: SceneWell, layer: SceneLayer): LayerRef {
+  return { number: well.number, index: layer.index, top: layer.topElevation, bottom: layer.bottomElevation, lithology: layer.lithology };
+}
+
+export function refKey(ref: LayerRef) {
+  return JSON.stringify([ref.number, ref.index, ref.top, ref.bottom, ref.lithology]);
+}
+
+export function linkKey(a: LayerRef, b: LayerRef) {
+  return JSON.stringify([refKey(a), refKey(b)].sort());
+}
+
+export function updateLink(decisions: LinkDecision[], next: LinkDecision) {
+  const key = linkKey(next.a, next.b);
+  return [...decisions.filter(item => {
+    if (linkKey(item.a, item.b) === key) return false;
+    if (next.status !== 'confirmed' || item.status !== 'confirmed') return true;
+    const sameWells = [item.a.number, item.b.number].every(number => number === next.a.number || number === next.b.number);
+    return !sameWells || ![item.a, item.b].some(ref => refKey(ref) === refKey(next.a) || refKey(ref) === refKey(next.b));
+  }), next];
+}
+
+export function interpretCorrelations(model: SceneModel, decisions: readonly LinkDecision[]): LayerCorrelation[] {
+  const resolved = decisions.flatMap(({ a, b, status }) => {
+    const endpoints = [a, b].map(ref => {
+      const well = model.wells.find(well => well.number === ref.number);
+      const layer = well?.layers.find(layer => refKey(layerRef(well, layer)) === refKey(ref));
+      return well && layer ? { well, layer } : null;
+    });
+    const [first, second] = endpoints;
+    if (!first || !second || first.well === second.well) return [];
+    const [left, right] = first.well.x < second.well.x ? [first, second] : [second, first];
+    return [{ leftWell: left.well, left: left.layer, rightWell: right.well, right: right.layer, status }];
+  });
+  const overrides = new Set(resolved.map(link => linkKey(layerRef(link.leftWell, link.left), layerRef(link.rightWell, link.right))));
+  return [...model.correlations.filter(link => {
+    const a = refKey(layerRef(link.leftWell, link.left)), b = refKey(layerRef(link.rightWell, link.right));
+    if (overrides.has(linkKey(layerRef(link.leftWell, link.left), layerRef(link.rightWell, link.right)))) return false;
+    return !resolved.some(item => item.status === 'confirmed' && item.leftWell === link.leftWell && item.rightWell === link.rightWell &&
+      (refKey(layerRef(item.leftWell, item.left)) === a || refKey(layerRef(item.rightWell, item.right)) === b));
+  }), ...resolved];
+}
 
 type DepthInterval = { top: number | null; bottom: number | null };
 type TableWell = {
@@ -56,12 +112,57 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function rockColor(description: string): string {
-  if (!description) return '#a9afad';
-  const key = description.normalize('NFKC').replace(/\s+/gu, ' ').toLocaleLowerCase('ru-RU');
-  let hash = 2166136261;
-  for (const letter of key) hash = Math.imul(hash ^ letter.codePointAt(0)!, 16777619);
-  return rockColors[(hash >>> 0) % rockColors.length];
+function rockColor(key: string, colors: Map<string, string>): string {
+  if (!key) return '#a9afad';
+  const assignedColor = colors.get(key);
+  if (assignedColor) return assignedColor;
+
+  const index = colors.size;
+  const hue = ((index - rockColors.length) * 137.508) % 360;
+  const color = rockColors[index] ?? `hsl(${hue}, 60%, 52%)`;
+  colors.set(key, color);
+  return color;
+}
+
+function correlateLayers(leftWell: SceneWell, rightWell: SceneWell): LayerCorrelation[] {
+  const left = leftWell.layers;
+  const right = rightWell.layers;
+  const columns = right.length + 1;
+  const scores = new Float64Array((left.length + 1) * columns);
+  const matches = new Uint8Array(scores.length);
+  // Match layers from top to bottom. Maximizing shared elevation range keeps
+  // repeated lithologies in order and prevents crossing connections.
+  for (let i = left.length - 1; i >= 0; i--) {
+    for (let j = right.length - 1; j >= 0; j--) {
+      const offset = i * columns + j;
+      const a = left[i];
+      const b = right[j];
+      const overlap = Math.min(a.topElevation, b.topElevation) - Math.max(a.bottomElevation, b.bottomElevation);
+      const skip = Math.max(scores[offset + columns], scores[offset + 1]);
+      const paired = overlap + scores[offset + columns + 1];
+      if (a.lithology && a.lithology === b.lithology && overlap > elevationTolerance && paired > skip) {
+        scores[offset] = paired;
+        matches[offset] = 1;
+      } else {
+        scores[offset] = skip;
+      }
+    }
+  }
+
+  const correlations: LayerCorrelation[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    const offset = i * columns + j;
+    if (matches[offset]) {
+      correlations.push({ leftWell, rightWell, left: left[i++], right: right[j++] });
+    } else if (scores[offset + columns] >= scores[offset + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return correlations;
 }
 
 function measuredBottom(mouth: number, anchor?: WellGeometry): number | null {
@@ -101,7 +202,7 @@ export function buildSceneModel(
   const diagnostics: string[] = [];
   const wells: SceneWell[] = [];
   if (pageCount > 1 && !geometry?.wells.length) {
-    return { wells, diagnostics, needsPageGeometry: true };
+    return { wells, correlations: [], diagnostics, needsPageGeometry: true };
   }
 
   const rowByNumber = new Map<string, TableWell>();
@@ -127,7 +228,8 @@ export function buildSceneModel(
     });
   }
 
-  for (const number of numbers) {
+  const lithologyColors = new Map<string, string>();
+  for (const [x, number] of numbers.entries()) {
     const row = rowByNumber.get(number);
     if (!row) continue;
     const mouth = row.mouth_elevation;
@@ -163,10 +265,12 @@ export function buildSceneModel(
       }
 
       const description = layer.description.trim();
+      const lithology = description.normalize('NFKC').replace(/\s+/gu, ' ').toLocaleLowerCase('ru-RU');
       layers.push({
         index,
         description: description || 'Состав не определён',
-        color: rockColor(description),
+        lithology,
+        color: rockColor(lithology, lithologyColors),
         topElevation,
         bottomElevation,
         topDepth: mouth - topElevation,
@@ -182,9 +286,13 @@ export function buildSceneModel(
     const lowOre = oreInterval(row.uranium_below_001, mouth, bottom, () => {
       diagnostics.push(`Скважина № ${number}: некорректный интервал оруденения < 0,01%.`);
     });
-    wells.push({ number, x: wells.length, mouthElevation: mouth, bottomElevation: bottom,
+    wells.push({ number, x, mouthElevation: mouth, bottomElevation: bottom,
       waterElevation: water, layers, ore, lowOre });
   }
 
-  return { wells, diagnostics, needsPageGeometry: false };
+  const correlations = geometry?.wells.length ? wells.flatMap((left, index) => {
+    const right = wells[index + 1];
+    return right?.x === left.x + 1 ? correlateLayers(left, right) : [];
+  }) : [];
+  return { wells, correlations, diagnostics, needsPageGeometry: false };
 }

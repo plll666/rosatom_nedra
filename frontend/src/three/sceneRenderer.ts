@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { SceneGroup, SceneInterval, SceneModel, SceneSelection } from './sceneData';
+import { layerRef, linkKey, type LayerCorrelation, type SceneGroup, type SceneInterval, type SceneModel, type SceneSelection } from './sceneData';
+import type { projectTrace, SectionTrace } from './sectionTraces';
 
 export type CameraView = 'fit' | 'front' | 'isometric';
 export type SceneHover = { text: string; x: number; y: number } | null;
 type Pickable = { mesh: THREE.Mesh; selection: SceneSelection; text: string; interval?: SceneInterval };
+type SectionObject = THREE.Line | THREE.Mesh;
+type CorrelationMesh = { object: SectionObject; text: string; numbers?: readonly string[]; trace?: SectionTrace;
+  link?: LayerCorrelation; key?: string };
 type ViewWell = {
   number: string;
   x: number;
@@ -29,6 +33,8 @@ export function createBoreholeRenderer(
   host: HTMLDivElement,
   labels: HTMLDivElement,
   onSelect: (selection: SceneSelection | null) => void,
+  onTraceSelect: (trace: SectionTrace) => void,
+  onLinkSelect: (link: LayerCorrelation) => void,
   onHover: (hover: SceneHover) => void,
   onLost: () => void,
 ) {
@@ -65,10 +71,23 @@ export function createBoreholeRenderer(
   const hoverMaterial = new THREE.MeshBasicMaterial({ color: 0x719398 });
   const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
   const materials = new Map<string, THREE.MeshStandardMaterial>();
+  const dashedMaterial = new THREE.LineDashedMaterial({ color: 0x38656a, dashSize: 1.15, gapSize: .75,
+    transparent: true, opacity: .8 });
+  const confirmedMaterial = new THREE.LineBasicMaterial({ color: 0x00766d });
+  const selectedLine = new THREE.LineBasicMaterial({ color: 0x034b8c, depthTest: false });
+  const selectedDash = new THREE.LineDashedMaterial({ color: 0x034b8c, dashSize: 1.15, gapSize: .75, depthTest: false });
+  const traceLine = new THREE.LineBasicMaterial({ color: 0x8d501a });
+  const traceFill = new THREE.MeshBasicMaterial({ color: 0xde9b36, side: THREE.DoubleSide,
+    transparent: true, opacity: .72 });
+  const selectedFill = new THREE.MeshBasicMaterial({ color: 0x59acd8, side: THREE.DoubleSide,
+    transparent: true, opacity: .78 });
   const root = new THREE.Group();
   scene.add(root);
   let grid: THREE.GridHelper | undefined;
   let wells: ViewWell[] = [];
+  let correlations: CorrelationMesh[] = [];
+  let selectedTrace: string | undefined;
+  let selectedLink: string | undefined;
   let selection: SceneSelection | null = null;
   let hovered: Pickable | undefined;
   let visibleWellNumbers = new Set<string>() as ReadonlySet<string>;
@@ -121,8 +140,14 @@ export function createBoreholeRenderer(
     grid = undefined;
   }
 
-  function setModel(model: SceneModel) {
+  function clearCorrelations() {
+    for (const { object } of correlations) object.geometry.dispose();
+    correlations = [];
+  }
+
+  function setModel(model: SceneModel, traces: readonly NonNullable<ReturnType<typeof projectTrace>>[]) {
     const previousNumbers = wells.map(well => well.number).join('\u0000');
+    clearCorrelations();
     root.clear();
     labels.replaceChildren();
     clearGrid();
@@ -148,9 +173,10 @@ export function createBoreholeRenderer(
     const spacing = THREE.MathUtils.clamp(heightSpan * .24, 8, 35);
     radius = THREE.MathUtils.clamp(spacing * .18, 1.3, 5.2);
     extent = Math.max(18, (maxX - minX) * spacing + spacing * 2, heightSpan);
+    const renderX = (x: number) => (x - (minX + maxX) / 2) * spacing;
 
     wells = model.wells.map(well => {
-      const x = (well.x - (minX + maxX) / 2) * spacing;
+      const x = renderX(well.x);
       const mouth = well.mouthElevation - referenceElevation;
       const lowest = Math.min(well.mouthElevation, ...well.layers.map(layer => layer.bottomElevation),
         well.waterElevation ?? well.mouthElevation, well.ore?.bottomElevation ?? well.mouthElevation,
@@ -211,17 +237,71 @@ export function createBoreholeRenderer(
       return { number: well.number, x, top: mouth, low, group, layers, water, ore, lowOre, picks, label };
     });
 
+    correlations = model.correlations.filter(link => link.status !== 'rejected').map(link => {
+      const { leftWell, rightWell, left, right, status } = link;
+      const x1 = renderX(leftWell.x);
+      const x2 = renderX(rightWell.x);
+      const midpoint = (layer: SceneInterval) => (layer.topElevation + layer.bottomElevation) / 2 - referenceElevation;
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(x1, midpoint(left), 0), new THREE.Vector3(x2, midpoint(right), 0),
+      ]), dashedMaterial);
+      line.computeLineDistances();
+      root.add(line);
+      return { object: line, numbers: [leftWell.number, rightWell.number], link,
+        key: linkKey(layerRef(leftWell, left), layerRef(rightWell, right)),
+        text: `${status === 'confirmed' ? 'Подтверждённая связь' : 'Предполагаемая связь'}\n${leftWell.number}, слой ${left.index + 1} ↔ ${rightWell.number}, слой ${right.index + 1}` };
+    });
+    for (const { trace, roof, base } of traces) {
+      const path = (points: typeof roof) => points.map(point =>
+        new THREE.Vector3(renderX(point.x), point.y - referenceElevation, .06));
+      const top = path(roof);
+      const bottom = base && path(base);
+      const notes = (trace.observations ?? []).map(item => `№ ${item.number}: ${item.status === 'absent' ? 'тело отсутствует' : 'данных нет'}`);
+      const text = [trace.name, 'Контур с листа · нажмите, чтобы открыть исходник', ...notes].join('\n');
+      if (bottom) {
+        const outline = [...top, ...bottom.reverse()];
+        if (outline[top.length - 1].equals(outline[top.length])) outline.splice(top.length, 1);
+        if (outline[0].equals(outline[outline.length - 1])) outline.pop();
+        const shape = new THREE.Shape(outline.map(point => new THREE.Vector2(point.x, point.y)));
+        const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), traceFill);
+        const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outline), traceLine);
+        root.add(fill, edge);
+        correlations.push({ object: fill, text, trace }, { object: edge, text, trace });
+      } else {
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(top), traceLine);
+        root.add(line);
+        correlations.push({ object: line, text, trace });
+      }
+    }
+
     if (wells.length) {
       grid = new THREE.GridHelper(extent * 1.65, 16, 0xa2b4ae, 0xc6d3ce);
       grid.position.y = Math.min(...wells.map(well => well.low)) - heightSpan * .07;
       scene.add(grid);
     }
     applyVisibility();
+    styleInterpretations();
     if (previousNumbers !== wells.map(well => well.number).join('\u0000')) moveCamera('isometric');
     schedule();
   }
 
+  function styleInterpretations() {
+    for (const { object, trace, link, key } of correlations) {
+      if (trace) {
+        object.material = trace.id === selectedTrace ?
+          (object instanceof THREE.Mesh ? selectedFill : selectedLine) : (object instanceof THREE.Mesh ? traceFill : traceLine);
+      } else {
+        object.material = key === selectedLink ? (link?.status ? selectedLine : selectedDash) :
+          (link?.status ? confirmedMaterial : dashedMaterial);
+      }
+    }
+  }
+
   function applyVisibility() {
+    for (const correlation of correlations) {
+      correlation.object.visible = correlation.trace ? visibleGroups.has('traces') : visibleGroups.has('correlations') &&
+        !!correlation.numbers?.every(number => visibleWellNumbers.has(number));
+    }
     for (const well of wells) {
       well.group.visible = visibleWellNumbers.has(well.number);
       well.layers.visible = visibleGroups.has('layers');
@@ -345,7 +425,7 @@ export function createBoreholeRenderer(
     const bounds = canvas.getBoundingClientRect();
     const x = (event.clientX - bounds.left) / bounds.width;
     const y = (event.clientY - bounds.top) / bounds.height;
-    if (x < 0 || x > 1 || y < 0 || y > 1 || !Number.isFinite(x + y)) return undefined;
+    if (!Number.isFinite(x + y)) return undefined;
     pointer.set(x * 2 - 1, 1 - y * 2);
     raycaster.setFromCamera(pointer, camera);
     const candidates = wells.flatMap(well => !well.group.visible ? [] :
@@ -354,11 +434,19 @@ export function createBoreholeRenderer(
     return candidates.find(pick => pick.mesh === hits[0]?.object);
   }
 
+  function correlationAtPointer() {
+    const visible = correlations.filter(item => item.object.visible);
+    raycaster.params.Line!.threshold = .55;
+    const hits = raycaster.intersectObjects(visible.map(item => item.object), false);
+    const matches = hits.map(hit => visible.find(item => item.object === hit.object));
+    return matches.find(item => item?.trace) ?? matches[0];
+  }
+
   function clearHover() {
+    onHover(null);
+    canvas.classList.remove('has-pick');
     if (!hovered) return;
     hovered = undefined;
-    canvas.classList.remove('has-pick');
-    onHover(null);
     positionOutlines();
     schedule();
   }
@@ -374,6 +462,10 @@ export function createBoreholeRenderer(
     const hit = pickAt(event);
     if (!hit) {
       clearHover();
+      const correlation = correlationAtPointer();
+      canvas.classList.toggle('has-pick', !!correlation);
+      const bounds = host.getBoundingClientRect();
+      onHover(correlation ? { text: correlation.text, x: event.clientX - bounds.left, y: event.clientY - bounds.top } : null);
       return;
     }
     if (hovered !== hit) {
@@ -391,6 +483,12 @@ export function createBoreholeRenderer(
     if (!start || start.id !== event.pointerId || start.dragged ||
         Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5 || event.button !== 0) return;
     const hit = pickAt(event);
+    const correlation = hit ? undefined : correlationAtPointer();
+    if (correlation?.trace) {
+      onTraceSelect(correlation.trace);
+      return;
+    }
+    if (correlation?.link) { onLinkSelect(correlation.link); return; }
     onSelect(hit?.selection ?? (selection ? { number: selection.number } : null));
   }
   function pointerCancel() {
@@ -425,6 +523,12 @@ export function createBoreholeRenderer(
 
   return {
     setModel,
+    setInterpretationSelection(trace?: string, link?: string) {
+      selectedTrace = trace;
+      selectedLink = link;
+      styleInterpretations();
+      schedule();
+    },
     moveCamera,
     setVisibility(numbers: ReadonlySet<string>, groups: ReadonlySet<SceneGroup>) {
       visibleWellNumbers = numbers;
@@ -457,8 +561,11 @@ export function createBoreholeRenderer(
       canvas.removeEventListener('webglcontextlost', contextLost);
       labels.removeEventListener('click', selectWellLabel);
       clearGrid();
+      clearCorrelations();
       root.clear();
-      for (const material of [...materials.values(), shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
+      for (const material of [...materials.values(), dashedMaterial, confirmedMaterial, selectedLine, selectedDash,
+        traceLine, traceFill, selectedFill,
+        shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
         outlineMaterial, hoverMaterial, hitMaterial]) material.dispose();
       for (const geometry of [cylinders, ring, stripe]) geometry.dispose();
       renderer.dispose();
