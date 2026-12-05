@@ -17,9 +17,8 @@ export function Legend({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [catalog, setCatalog] = useState<Catalog>();
   const [failed, setFailed] = useState(false);
-  const [sourceId, setSourceId] = useState('annex-10');
   const [group, setGroup] = useState<Group>('well');
-  const source = catalog?.sources[sourceId];
+  const symbols = catalog?.symbols.filter(item => item.group === group) ?? [];
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -34,33 +33,35 @@ export function Legend({ close }: { close: () => void }) {
   return <dialog ref={dialog} className="legend-dialog" aria-labelledby="legend-title" onCancel={event => { event.preventDefault(); close(); }}>
     <div className="panel-head"><h2 id="legend-title">Условные обозначения</h2><button type="button" onClick={close}>Закрыть</button></div>
     <div className="form-body">
-      {catalog && source ? <>
+      {catalog ? <>
         <div className="legend-filters">
-          <label>Легенда <select value={sourceId} onChange={event => setSourceId(event.target.value)}>
-            {Object.entries(catalog.sources).map(([id, item]) => <option key={id} value={id}>{item.title}</option>)}
-          </select></label>
           <label>Раздел <select value={group} onChange={event => setGroup(event.target.value as Group)}>
             {Object.entries(groups).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
           </select></label>
         </div>
-        <p className="legend-source"><a href={source.image_url} target="_blank" rel="noreferrer">Фрагмент легенды</a> · {source.file}, стр. {source.page}</p>
-        <ul className="legend-list">{catalog.symbols.filter(item => item.group === group).map(item => {
-          const sample = item.samples[sourceId];
-          if (!sample) return null;
-          const [left, top, right, bottom] = sample.bbox;
-          const [x, y, xEnd, yEnd] = source.crop;
-          return <li key={item.id}>
-            <svg className="legend-sample" viewBox={`${left} ${top} ${right - left} ${bottom - top}`} aria-hidden="true">
-              <image href={source.image_url} x={x} y={y} width={xEnd - x} height={yEnd - y} />
-            </svg>
-            <div>{item.title}{sample.variant && <> · вариант {sample.variant}</>}
-              {sample.note && <small>{sample.note}</small>}
-              {!!item.aliases?.length && <small>В эталоне: {item.aliases.join('; ')}</small>}
-            </div>
-          </li>;
-        })}</ul>
-        {!catalog.symbols.some(item => item.group === group && item.samples[sourceId]) && <p>В этой легенде таких обозначений нет.</p>}
-        {group === 'ore' && <p>Категорию определяют по легенде выбранного листа. Цвет контура сам по себе её не задаёт.</p>}
+        <ul className="legend-sources">{Object.entries(catalog.sources).map(([id, source]) => <li key={id}>
+          <a href={source.image_url} target="_blank" rel="noreferrer">{source.title}</a> · {source.file}, стр. {source.page}
+        </li>)}</ul>
+        <ul className="legend-list">{symbols.map(item => <li key={item.id}>
+          <strong>{item.title}</strong>
+          {!!item.aliases?.length && <small>В эталоне: {item.aliases.join('; ')}</small>}
+          <div className="legend-examples">{Object.entries(item.samples).map(([id, sample]) => {
+            const source = catalog.sources[id];
+            if (!source) return null;
+            const [left, top, right, bottom] = sample.bbox;
+            const [x, y, xEnd, yEnd] = source.crop;
+            return <figure key={id}>
+              <svg className="legend-sample" viewBox={`${left} ${top} ${right - left} ${bottom - top}`} aria-hidden="true">
+                <image href={source.image_url} x={x} y={y} width={xEnd - x} height={yEnd - y} />
+              </svg>
+              <figcaption>{source.title}{sample.variant && <> · вариант {sample.variant}</>}
+                {sample.note && <small>{sample.note}</small>}
+              </figcaption>
+            </figure>;
+          })}</div>
+        </li>)}</ul>
+        {!symbols.length && <p>В этом разделе пока нет обозначений.</p>}
+        {group === 'ore' && <p>Распознавание сопоставляет цвет контура и числовую подпись с правилами обоих приложений.</p>}
       </> : <p role="status">{failed ? 'Не удалось открыть справочник.' : 'Загружаем справочник…'}</p>}
     </div>
   </dialog>;

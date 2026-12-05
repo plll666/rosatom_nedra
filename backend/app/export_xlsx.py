@@ -131,9 +131,16 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
     for i in range(1, MAX_LAYER_PAIRS + 1):
         headers.append(f"Абсолютная отметка подошвы слоя {i}")
         headers.append(f"Описание слоя {i}")
-    first_threshold, second_threshold = ore_labels(ore_legend)
-    headers.append(f'Урановые оруднения: {first_threshold} при бортовом содержании 0,01%'
-                   if ore_legend == 'annex-66' else 'Урановые оруднения с бортовым содержанием 0.01% и более')
+    legends = {well.ore_legend or ore_legend or 'annex-10' for well in table.boreholes}
+    mixed = len(legends) > 1
+    header_legend = next(iter(legends)) if len(legends) == 1 else ore_legend
+    first_threshold, second_threshold = ('красный контур', 'зелёный контур') if mixed else ore_labels(header_legend)
+    if mixed:
+        headers.append('Урановые оруднения: красный контур, порог в примечании к строке')
+    elif header_legend == 'annex-66':
+        headers.append(f'Урановые оруднения: {first_threshold} при бортовом содержании 0,01%')
+    else:
+        headers.append('Урановые оруднения с бортовым содержанием 0.01% и более')
     headers.extend([None, f'Верхняя граница {second_threshold}, м от устья',
                     f'Нижняя граница {second_threshold}, м от устья'])
 
@@ -201,6 +208,9 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
                 field = headers[col - 1] if col not in (40, 41) else f'{"Верхняя" if col == 40 else "Нижняя"} граница {first_threshold}'
                 cell.comment = Comment(f'Заполните значение по исходному разрезу: {field}.', 'Росатом Недра')
                 issues.append((number, field, cell.coordinate))
+            elif mixed and col in (40, 41, 42, 43) and value is not None:
+                threshold = ore_labels(borehole.ore_legend or ore_legend)[(col - 40) // 2]
+                cell.comment = Comment(f'Порог для этой скважины: {threshold}.', 'Росатом Недра')
         ws.row_dimensions[row_idx].height = min(409, max(25, 15 * row_lines + 8))
 
     last_row = len(table.boreholes) + 1

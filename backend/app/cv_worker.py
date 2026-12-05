@@ -101,9 +101,7 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
         evidence['layer_proposals'] = {}
         for anchor in evidence['anchors']:
             anchor['layers'], anchor['table_layers'] = [], {}
-    # Preserve the current backend's explicit ore legend semantics (10/66).
-    # Its thresholds differ; do not map the engine's fixed 0.01% classes to 66.
-    if ore_legend:
+    if extract_layers and evidence['anchors']:
         report_progress('ore')
         labels = read_labels(rgb, engine)
         table = TableData.model_validate(evidence['table'])
@@ -111,7 +109,7 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
         units = {str(well['number']['value']): max(8, round(
             (well['number']['evidence'][0]['bbox'][3] - well['number']['evidence'][0]['bbox'][1])))
                  for well in result['wells']}
-        evidence['ore_proposals'] = extract_ore(rgb, labels, table, anchors, units, ore_legend)
+        evidence['ore_proposals'], ore_legend = extract_ore(rgb, labels, table, anchors, units, ore_legend)
         evidence['table'] = table.model_dump()
     evidence.update(engine_diagnostics=diagnostics, ore_legend=ore_legend,
                     lithology_legend=legend_id if catalog else None,
@@ -134,7 +132,7 @@ def main():
     with redirect_stdout(sys.stderr):
         evidence = run(args.image, legend_id=args.lithology_legend, auto_lithology=not args.no_auto_lithology,
                        extract_layers=args.layers, ore_legend=args.ore)
-    print(json.dumps(evidence, ensure_ascii=False))
+    print(json.dumps(evidence))
 
 
 if __name__ == '__main__':

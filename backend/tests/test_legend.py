@@ -10,7 +10,9 @@ from backend.app.legend import DEMO_ALIASES, LITHOLOGIES, SOURCES, SYMBOLS, UNRE
 class LegendTest(unittest.TestCase):
     def test_source_images_and_sample_bounds(self):
         app = Path(__file__).resolve().parents[1] / 'app'
-        self.assertEqual(len(LITHOLOGIES), 36)
+        self.assertEqual(sum(item['group'] == 'lithology' and bool(item['samples'].keys() & {'annex-10', 'annex-66'})
+                             for item in SYMBOLS), 36)
+        self.assertIn('Песчаники отсортированные литифицированные', LITHOLOGIES)
         self.assertEqual(len(SYMBOLS), len({item['id'] for item in SYMBOLS}))
         for source_id, source in SOURCES.items():
             left, top, right, bottom = source['crop']
