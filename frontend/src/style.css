@@ -233,3 +233,44 @@ tbody th button { background: transparent; border-color: transparent; padding-in
   .workspace.editing-workspace { height: 100dvh; min-height: 0; grid-template-rows: minmax(0, 44%) minmax(0, 1fr); }
   .editing-workspace .drawing, .workspace.editing-workspace .data-panel { height: auto; min-height: 0; max-height: none; }
 }
+
+.create-three { color: var(--accent); background: #eaf2ee; border-color: #cbd9d1; }
+.drawing-tabs { display: flex; flex: none; margin-inline-start: auto; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: #eef1ed; }
+.drawing-tabs button { min-height: 30px; padding: 4px 10px; white-space: nowrap; border: 0; border-radius: 4px; background: transparent; color: var(--accent); }
+.drawing-tabs button[aria-pressed="true"], .drawing-tabs button[aria-pressed="true"]:hover { background: var(--accent); color: #fff; }
+.three-main { display: flex; flex: 1; min-height: 0; background: #ecf1f0; }
+.three-empty { flex: 1; min-height: 0; }
+.data-contents { display: contents; }
+.three-sidebar { flex: 1; min-height: 0; overflow: auto; }
+.three-sidebar .table-scroll { min-height: 0; max-height: 190px; }
+.three-sidebar .layers { display: block; min-height: 0; overflow: visible; }
+.three-sidebar .layers-body { overflow: visible; }
+.three-filters { padding: 13px 12px 12px; border-bottom: 1px solid var(--line); }
+.three-filters h3, .three-selection h3 { margin: 0 0 10px; color: var(--navy); font-size: .94rem; font-weight: 500; }
+.three-filters fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.three-filters legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: .77rem; }
+.three-filters .three-data-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
+.three-well-filters { display: flex; flex-wrap: wrap; gap: 6px 12px; max-height: 115px; overflow: auto; }
+.three-check { display: flex; align-items: center; gap: 5px; font-size: .82rem; cursor: pointer; }
+.three-check input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.three-check i, .three-rock i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.three-selection { margin: 10px 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 5px; background: #f5f8f4; }
+.three-rock { display: flex; align-items: baseline; gap: 7px; color: var(--navy); font-size: .86rem; overflow-wrap: anywhere; }
+.three-selection dl { margin: 7px 0; font-size: .79rem; }
+.three-selection dl > div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.three-selection dt { color: var(--muted); }
+.three-selection dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.three-selection p { margin: 6px 0 0; color: var(--muted); font-size: .76rem; }
+.three-locate { min-height: 30px; padding: 4px 8px; color: var(--accent); font-size: .77rem; }
+.three-diagnostics { margin: 10px 12px; color: var(--muted); font-size: .76rem; }
+.three-diagnostics summary { cursor: pointer; }
+.three-diagnostics ul { max-height: 100px; overflow: auto; padding-left: 18px; }
+
+@media (max-width: 760px) {
+  .drawing-head { flex-wrap: wrap; }
+  .drawing-tabs { margin-inline-start: 0; }
+  .three-filters .three-data-filters { gap: 6px 9px; }
+}
+@media (max-width: 620px) {
+  .workspace.is-three .data-panel { min-height: min(440px, 72dvh); }
+}
