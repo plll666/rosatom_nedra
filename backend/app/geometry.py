@@ -56,6 +56,30 @@ class WellGeometry(BaseModel):
     rms_m: float | None
     layers: list[LayerPosition]
 
+
+class HorizontalScale(BaseModel):
+    source: Literal['sample_manifest'] = 'sample_manifest'
+    start_x_px: float
+    end_x_px: float
+    length_m: float
+    m_per_px: float
+
+
+class ProfileWell(BaseModel):
+    number: str
+    mouth_elevation_m: float
+    bottom_depth_m: float | None = None
+    bottom_elevation_m: float | None = None
+    distance_m: float | None = None
+
+
+class ProfileReference(BaseModel):
+    horizontal_scale: HorizontalScale | None = None
+    origin_well: str | None = None
+    relief_status: Literal['missing'] = 'missing'
+    wells: list[ProfileWell] = Field(default_factory=list)
+
+
 class PageGeometry(BaseModel):
     page: int
     width: int
@@ -64,6 +88,7 @@ class PageGeometry(BaseModel):
     manual_layers: dict[str, list[LayerPosition]] = Field(default_factory=dict)
     lithology_suggestions: dict[str, list[LithologySuggestion]] = Field(default_factory=dict)
     source: Literal['ocr', 'manual'] = 'manual'
+    profile_reference: ProfileReference | None = None
 
 
 def annotation_from_ocr(evidence: dict, page: int) -> Annotation | None:
@@ -115,3 +140,28 @@ def calibrate(annotation: Annotation, table: TableData) -> PageGeometry:
                                    m_per_px=scale, water_residual_m=residual,
                                   rms_m=abs(residual) if residual is not None else None, layers=positions))
     return PageGeometry(page=annotation.page, width=annotation.width, height=annotation.height, wells=wells, manual_layers=manual_layers)
+
+
+def build_profile_reference(annotation: Annotation, table: TableData, geometry: PageGeometry,
+                            horizontal_scale: HorizontalScale | None = None) -> ProfileReference:
+    """Собирает измерения вдоль листа и отдельные наблюдения устьев."""
+    calibrated = {well.number: well for well in geometry.wells}
+    origin = min(geometry.wells, key=lambda well: (well.mouth.x, well.number), default=None) if horizontal_scale else None
+    elevations = {row.number: row.mouth_elevation for row in table.boreholes}
+    observations = []
+    for anchor in annotation.wells:
+        elevation = elevations.get(anchor.number)
+        if anchor.mouth is None or elevation is None or not math.isfinite(elevation):
+            continue
+        well = calibrated.get(anchor.number)
+        bottom_depth = well.bottom_depth_m if well else None
+        observations.append((anchor.mouth.x, ProfileWell(
+            number=anchor.number, mouth_elevation_m=elevation,
+            bottom_depth_m=bottom_depth,
+            bottom_elevation_m=elevation - bottom_depth if bottom_depth is not None else None,
+            distance_m=(anchor.mouth.x - origin.mouth.x) * horizontal_scale.m_per_px
+            if horizontal_scale is not None and origin is not None else None,
+        )))
+    observations.sort(key=lambda item: (item[0], item[1].number))
+    return ProfileReference(horizontal_scale=horizontal_scale, origin_well=origin.number if origin else None,
+                            wells=[observation for _, observation in observations])
