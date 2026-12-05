@@ -1,0 +1,123 @@
+"""Integration contracts between the section engine, current UI API and XLSX."""
+import io
+import time
+from copy import deepcopy
+
+import pytest
+from PIL import Image
+
+from backend.app.cv_worker import project_result
+from backend.app.export_xlsx import read_workbook
+from backend.app.geometry import annotation_from_ocr, calibrate
+from backend.app.models import TableData
+
+
+def field(value, *, point=None):
+    return dict(value=value, evidence=[dict(bbox=[30, 5, 45, 15], point=point)])
+
+
+def result():
+    return {'wells': [dict(id='w1', number=field('48'), axis=[[40, 30], [40, 230]],
+        collar_elevation_m=field(100, point=[40, 30]), total_depth_m=field(20, point=[40, 230]),
+        water_elevation_m=field(98), layers=[dict(top_elevation_m=field(100),
+        bottom_elevation_m=field(90), bottom_point_px=[40, 130],
+        lithology_description=field('Базальты')), dict(top_elevation_m=field(90),
+        bottom_elevation_m=field(80), bottom_point_px=[40, 230], lithology_description=field(None))]) ]}
+
+
+def test_projection_preserves_geometry_and_missing_lithology():
+    source = result()
+    original = deepcopy(source)
+    evidence = project_result(source, 300, 300)
+    table = TableData.model_validate(evidence['table'])
+    annotation = annotation_from_ocr(evidence, 1)
+    geometry = calibrate(annotation, table)
+    assert table.boreholes[0].layers[1].description == ''
+    assert geometry.wells[0].bottom_depth_m == 20
+    assert geometry.manual_layers['48'][0].y == 130
+    assert geometry.wells[0].water is None  # no invented observed water marker
+    assert source == original
+    assert evidence['engine_result'] == source
+
+
+def test_projection_refuses_truncation_and_duplicate_numbers():
+    source = result()
+    source['wells'][0]['layers'] *= 10
+    with pytest.raises(ValueError, match='18'):
+        project_result(source, 300, 300)
+    source = result()
+    source['wells'] *= 2
+    with pytest.raises(ValueError, match='повторяется'):
+        project_result(source, 300, 300)
+
+
+def test_upload_job_review_geometry_and_excel(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app import main, store
+    from backend.app.models import LogEntry
+    monkeypatch.setattr(store, 'PROJECTS_DIR', tmp_path / 'projects')
+    monkeypatch.setattr(store, 'UPLOAD_DIR', tmp_path / 'uploads')
+    monkeypatch.setattr(main, 'UPLOAD_DIR', tmp_path / 'uploads')
+    store.PROJECTS_DIR.mkdir()
+    store.UPLOAD_DIR.mkdir()
+    options = {}
+
+    def extract(image, **kwargs):
+        options.update(kwargs)
+        evidence = project_result(result(), 300, 300)
+        return TableData.model_validate(evidence['table']), [LogEntry(time='12:00', text='CV')], evidence
+
+    monkeypatch.setattr(main, 'run_with_evidence', extract)
+    with TestClient(main.app) as client:
+        image = io.BytesIO()
+        Image.new('RGB', (300, 300), 'white').save(image, 'PNG')
+        response = client.post('/api/projects', files={'file': ('section.png', image.getvalue(), 'image/png')})
+        assert response.status_code == 200, response.text
+        project_id = response.json()['id']
+        endpoint = f'/api/projects/{project_id}'
+        response = client.post(endpoint + '/extract?lithology_legend=appendix-23')
+        assert response.status_code == 202, response.text
+        job_id = response.json()['id']
+        deadline = time.monotonic() + 5
+        while True:
+            status = client.get(endpoint + '/extract/' + job_id).json()
+            if status['state'] not in ('queued', 'running'):
+                break
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        assert status['state'] == 'done', status
+        assert status['lithology_legend'] == 'appendix-23'
+        assert options['lithology_legend'] == 'appendix-23'
+        assert client.get(endpoint + '/geometry').status_code == 200
+        assert client.get(endpoint + '/review').status_code == 200
+        response = client.post(endpoint + '/export')
+        assert response.status_code == 200, response.text
+        table = read_workbook(io.BytesIO(response.content))
+        assert table.boreholes[0].number == '48'
+        assert table.boreholes[0].layers[0].description == 'Базальты'
+        assert table.boreholes[0].layers[1].bottom_elevation == 80
+        assert client.post(endpoint + '/extract?lithology_legend=invalid').status_code == 422
+
+
+def test_worker_passes_selected_legend_and_classifier(tmp_path, monkeypatch):
+    from backend.app import cv_worker
+    calls = {}
+    marker = object()
+    monkeypatch.setattr(cv_worker, 'RapidOCR', lambda **kwargs: marker)
+    monkeypatch.setattr(cv_worker, 'load_catalog', lambda path: {'legend_id': path.parent.name})
+
+    def document(image, engine, **kwargs):
+        calls.update(kwargs)
+        assert engine is marker
+        assert callable(kwargs['layer_classifier'])
+        return result(), []
+
+    monkeypatch.setattr(cv_worker, 'extract_document', document)
+    image = tmp_path / 'section.png'
+    Image.new('RGB', (300, 300), 'white').save(image)
+    evidence = cv_worker.run(image, legend_id='appendix-23')
+    assert calls['legend_id'] == 'appendix-23'
+    assert calls['contact_method'] == 'profile_dotted'
+    assert evidence['lithology_legend'] == 'appendix-23'
+    cv_worker.run(image, legend_id='appendix-23', auto_lithology=False)
+    assert calls['catalog'] is None and calls['legend_id'] is None

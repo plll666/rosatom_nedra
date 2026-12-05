@@ -28,10 +28,13 @@ def run_pipeline(image: Path) -> tuple[TableData, list[LogEntry]]:
 def run_with_evidence(image: Path, *, extract_layers: bool = True,
                       auto_lithology: bool = True, cancelled: Event | None = None,
                       progress: Callable[[str], None] | None = None,
-                      ore_legend: OreLegend | None = None) -> tuple[TableData, list[LogEntry], dict]:
+                      ore_legend: OreLegend | None = None,
+                      lithology_legend: str | None = None) -> tuple[TableData, list[LogEntry], dict]:
     options = ['--evidence', '--layers'] if extract_layers else ['--evidence']
     if extract_layers and not auto_lithology:
         options.append('--no-auto-lithology')
+    if lithology_legend:
+        options.append(f'--lithology-legend={lithology_legend}')
     if ore_legend:
         options.append(f'--ore={ore_legend}')
     while not OCR_LOCK.acquire(timeout=.2):
@@ -42,20 +45,21 @@ def run_with_evidence(image: Path, *, extract_layers: bool = True,
             raise ExtractionCancelled
         with TemporaryDirectory() as temporary:
             stage_file = Path(temporary) / 'stage.txt'
-            command = [sys.executable, '-m', f'{__package__}.ocr_worker', str(image), *options]
+            command = [sys.executable, '-m', f'{__package__}.cv_worker', str(image), *options]
             environment = {**os.environ, 'SECTION_OCR_PROGRESS': str(stage_file)}
             if progress:
                 progress('labels')
             with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   encoding='utf-8', errors='replace') as worker:
-                deadline = monotonic() + 180
+                timeout = int(os.environ.get("CV_TIMEOUT_SECONDS", "1800"))
+                deadline = monotonic() + timeout
                 last_stage = 'labels'
                 try:
                     while True:
                         if cancelled is not None and cancelled.is_set():
                             raise ExtractionCancelled
                         if monotonic() >= deadline:
-                            raise subprocess.TimeoutExpired(command, 180)
+                            raise subprocess.TimeoutExpired(command, timeout)
                         try:
                             output, stderr = worker.communicate(timeout=.25)
                             break

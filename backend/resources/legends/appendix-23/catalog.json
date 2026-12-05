@@ -1,0 +1,441 @@
+{
+  "schema_version": "1.0.0",
+  "legend_id": "appendix-23",
+  "source": "docs/dataset/Папка 3.pdf, PDF page 1, printed appendix 23; native image 5370x3251",
+  "ore_colors": {
+    "red": "gte_0_01_percent",
+    "green": "lt_0_01_percent"
+  },
+  "classes": [
+    {
+      "class_id": "app23-basalt-1",
+      "description": "Базальты массивные тонкозернистые и скрытокристаллические",
+      "legend_bbox_xyxy": [
+        174,
+        270,
+        216,
+        322
+      ],
+      "templates": [
+        "app23-basalt-1-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-basalt-2",
+      "description": "Базальты тонко- и мелкопористые",
+      "legend_bbox_xyxy": [
+        225,
+        270,
+        267,
+        322
+      ],
+      "templates": [
+        "app23-basalt-2-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-basalt-3",
+      "description": "Базальты крупнопористые, пузыристые, шлаковидные",
+      "legend_bbox_xyxy": [
+        276,
+        270,
+        318,
+        322
+      ],
+      "templates": [
+        "app23-basalt-3-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-tuff_breccia",
+      "description": "Туфобрекчии, шлаки базальтового состава; грубообломочные отложения",
+      "legend_bbox_xyxy": [
+        175,
+        370,
+        321,
+        438
+      ],
+      "templates": [
+        "app23-tuff_breccia-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-boulder_debris",
+      "description": "Глыбово-щебнистые отложения с песчано-алевритовым заполнителем",
+      "legend_bbox_xyxy": [
+        175,
+        487,
+        321,
+        555
+      ],
+      "templates": [
+        "app23-boulder_debris-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-sand_gravel_ash",
+      "description": "Песчано-дресвянистые отложения с примесью пеплового материала",
+      "legend_bbox_xyxy": [
+        175,
+        594,
+        321,
+        662
+      ],
+      "templates": [
+        "app23-sand_gravel_ash-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-clay_ash",
+      "description": "Глинисто-пепловые отложения, пепловые туфы",
+      "legend_bbox_xyxy": [
+        175,
+        696,
+        321,
+        764
+      ],
+      "templates": [
+        "app23-clay_ash-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-tuff_sandstone",
+      "description": "Туфопесчаники разнозернистые",
+      "legend_bbox_xyxy": [
+        175,
+        802,
+        321,
+        870
+      ],
+      "templates": [
+        "app23-tuff_sandstone-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-clay",
+      "description": "Глины",
+      "legend_bbox_xyxy": [
+        175,
+        900,
+        321,
+        968
+      ],
+      "templates": [
+        "app23-clay-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-silt",
+      "description": "Алевриты",
+      "legend_bbox_xyxy": [
+        175,
+        998,
+        321,
+        1066
+      ],
+      "templates": [
+        "app23-silt-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-sandy_loam",
+      "description": "Супеси",
+      "legend_bbox_xyxy": [
+        175,
+        1095,
+        321,
+        1163
+      ],
+      "templates": [
+        "app23-sandy_loam-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-sand",
+      "description": "Пески, песчаники разнозернистые слабосвязанные",
+      "legend_bbox_xyxy": [
+        175,
+        1189,
+        321,
+        1257
+      ],
+      "templates": [
+        "app23-sand-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-clay_gravel",
+      "description": "Глинисто-дресвянистые отложения",
+      "legend_bbox_xyxy": [
+        175,
+        1286,
+        321,
+        1354
+      ],
+      "templates": [
+        "app23-clay_gravel-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-clayey_sand",
+      "description": "Пески глинистые",
+      "legend_bbox_xyxy": [
+        175,
+        1382,
+        321,
+        1450
+      ],
+      "templates": [
+        "app23-clayey_sand-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-clay_sand_gravel",
+      "description": "Глинисто-песчано-дресвянистые отложения (хилдолиты)",
+      "legend_bbox_xyxy": [
+        175,
+        1484,
+        321,
+        1552
+      ],
+      "templates": [
+        "app23-clay_sand_gravel-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-sand_gravel_pebbles",
+      "description": "Песчано-дресвянистые отложения с примесью щебня и мелкой слабообкатанной гальки",
+      "legend_bbox_xyxy": [
+        175,
+        1579,
+        321,
+        1647
+      ],
+      "templates": [
+        "app23-sand_gravel_pebbles-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-pebbles",
+      "description": "Галечник",
+      "legend_bbox_xyxy": [
+        175,
+        1685,
+        321,
+        1753
+      ],
+      "templates": [
+        "app23-pebbles-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-lithified_sandstone",
+      "description": "Песчаники отсортированные литифицированные",
+      "legend_bbox_xyxy": [
+        1852,
+        232,
+        1997,
+        300
+      ],
+      "templates": [
+        "app23-lithified_sandstone-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-siltstone",
+      "description": "Алевролиты",
+      "legend_bbox_xyxy": [
+        1852,
+        363,
+        1997,
+        431
+      ],
+      "templates": [
+        "app23-siltstone-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-argillite",
+      "description": "Аргиллиты",
+      "legend_bbox_xyxy": [
+        1852,
+        492,
+        1997,
+        560
+      ],
+      "templates": [
+        "app23-argillite-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-fine_conglomerate",
+      "description": "Конгломераты мелкогалечные гравелистые",
+      "legend_bbox_xyxy": [
+        1852,
+        623,
+        1997,
+        691
+      ],
+      "templates": [
+        "app23-fine_conglomerate-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-coarse_conglomerate",
+      "description": "Конгломераты крупногалечные, валунно-галечные",
+      "legend_bbox_xyxy": [
+        1852,
+        743,
+        1997,
+        811
+      ],
+      "templates": [
+        "app23-coarse_conglomerate-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-metamorphic_sandstone",
+      "description": "Песчаники метаморфизованные",
+      "legend_bbox_xyxy": [
+        1852,
+        845,
+        1997,
+        913
+      ],
+      "templates": [
+        "app23-metamorphic_sandstone-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-schist",
+      "description": "Сланцы кристаллические",
+      "legend_bbox_xyxy": [
+        1852,
+        951,
+        1997,
+        1019
+      ],
+      "templates": [
+        "app23-schist-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-gneiss",
+      "description": "Гнейсы биотитовые, биотит-амфиболовые, амфиболиты",
+      "legend_bbox_xyxy": [
+        1852,
+        1059,
+        1997,
+        1127
+      ],
+      "templates": [
+        "app23-gneiss-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-granite_biotite",
+      "description": "Граниты средне-, реже мелкозернистые роговообманково-биотитовые и биотитовые",
+      "legend_bbox_xyxy": [
+        1852,
+        1163,
+        1997,
+        1231
+      ],
+      "templates": [
+        "app23-granite_biotite-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-granite_leucocratic",
+      "description": "Граниты лейкократовые, в основном крупнозернистые, часто порфировидные, преимущественно роговообманковые",
+      "legend_bbox_xyxy": [
+        1852,
+        1281,
+        1997,
+        1349
+      ],
+      "templates": [
+        "app23-granite_leucocratic-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-weathered_crystalline",
+      "description": "Коры выветривания пород кристаллического фундамента",
+      "legend_bbox_xyxy": [
+        1852,
+        1602,
+        1997,
+        1670
+      ],
+      "templates": [
+        "app23-weathered_crystalline-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-diorite",
+      "description": "Диориты",
+      "legend_bbox_xyxy": [
+        1853,
+        1395,
+        1920,
+        1432
+      ],
+      "templates": [
+        "app23-diorite-pattern.png"
+      ],
+      "notes": ""
+    },
+    {
+      "class_id": "app23-granodiorite",
+      "description": "Гранодиориты",
+      "legend_bbox_xyxy": [
+        1926,
+        1395,
+        1996,
+        1432
+      ],
+      "templates": [
+        "app23-granodiorite-pattern.png"
+      ],
+      "notes": ""
+    }
+  ],
+  "limitations": "Human-transcribed catalog; number of classes is not measured recognition coverage.",
+  "scales": [
+    0.5,
+    0.7,
+    1.0,
+    1.4,
+    2.0,
+    2.8
+  ],
+  "matcher": "glyph_chamfer"
+}

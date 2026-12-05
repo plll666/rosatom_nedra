@@ -12,6 +12,7 @@ type Well = { number: string; mouth_elevation: number | null; water_elevation: n
   layers: Layer[]; uranium_001: Interval; uranium_below_001: Interval };
 type Table = { boreholes: Well[] };
 type WellField = 'number' | 'mouth' | 'water' | 'layerCount';
+type LithologyLegend = 'appendix-10' | 'appendix-23' | 'appendix-66';
 type OreLegend = 'annex-10' | 'annex-66';
 type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table;
   ore_legend: OreLegend | null; extracted_pages: number[] };
@@ -21,6 +22,7 @@ type Extraction = { id: string; page: number; state: 'queued' | 'running' | 'don
 type ReviewIssue = { index: number; field: string; message: string };
 const extractionStages: Record<string, string> = { queued: 'Ожидаем очередь…', raster: 'Готовим страницу…',
   labels: 'Читаем номера и числовые подписи…', anchors: 'Сверяем устья, воду и забои…',
+  lithology: 'Определяем породы по штриховке…',
   layers: 'Ищем границы слоёв и сопоставляем штриховку…', ore: 'Сверяем интервалы оруднения…', cancelling: 'Отменяем распознавание…' };
 const extractionStates = { queued: 'В очереди', running: 'В работе', done: 'Завершено', failed: 'Прервано', cancelled: 'Отменено' };
 const emptyInterval = () => ({ top: null, bottom: null });
@@ -75,6 +77,7 @@ function App() {
   const [placement, setPlacement] = useState<LayerPlacement>();
   const [showLegend, setShowLegend] = useState(false);
   const [autoLithology, setAutoLithology] = useState(true);
+  const [lithologyLegend, setLithologyLegend] = useState<LithologyLegend | ''>('');
   const [oreLegend, setOreLegend] = useState<OreLegend | ''>('');
   const [busy, setBusy] = useState('');
   const [extraction, setExtraction] = useState<Extraction>();
@@ -165,6 +168,7 @@ function App() {
     const params = new URLSearchParams({ page: String(sheet), auto_lithology: String(autoLithology) });
     const legend = drawing.extracted_pages.length ? drawing.ore_legend : oreLegend;
     if (legend) params.set('ore_legend', legend);
+    if (autoLithology && lithologyLegend) params.set('lithology_legend', lithologyLegend);
     try {
       let job = await request<Extraction>(`${endpoint}?${params}`, { method: 'POST' });
       setExtraction(job);
@@ -287,7 +291,13 @@ function App() {
       <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
     </div>
     <label className="auto-lithology"><input type="checkbox" checked={autoLithology} disabled={!!busy || !!editing || !!placement}
-      onChange={event => setAutoLithology(event.target.checked)} />Заполнять литологию по легендам 10 и 66</label>
+      onChange={event => setAutoLithology(event.target.checked)} />Заполнять литологию по выбранной легенде</label>
+    <label className="auto-lithology">Легенда пород: <select value={lithologyLegend}
+      disabled={!autoLithology || !!busy || !!editing || !!placement}
+      onChange={event => setLithologyLegend(event.target.value as LithologyLegend | '')}>
+      <option value="">Не определять породы</option><option value="appendix-10">Приложение 10</option>
+      <option value="appendix-23">Приложение 23 (эталонный разрез)</option><option value="appendix-66">Приложение 66</option>
+    </select></label>
     <label className="auto-lithology">Легенда оруднения: <select title="Для нового файла или первой обработки текущего файла"
       value={oreLegend} disabled={!!busy || !!editing || !!placement}
       onChange={event => setOreLegend(event.target.value as OreLegend | '')}>

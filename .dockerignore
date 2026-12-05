@@ -3,3 +3,16 @@ data
 frontend/node_modules
 frontend/dist
 **/__pycache__
+.local
+.venv
+venv
+.pytest_cache
+.idea
+*.zip
+docs
+dataset
+models
+weights
+outputs
+output
+tmp

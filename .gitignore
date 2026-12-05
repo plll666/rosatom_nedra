@@ -45,3 +45,4 @@ dist/
 # Application data and frontend dependencies
 /data/
 /frontend/node_modules/
+*.safetensors

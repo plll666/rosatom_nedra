@@ -331,6 +331,7 @@ class ExtractionStatus(BaseModel):
     stage: str = 'queued'
     auto_lithology: bool
     ore_legend: OreLegend | None = None
+    lithology_legend: Literal['appendix-10', 'appendix-23', 'appendix-66'] | None = None
     passes: list[dict] = Field(default_factory=list)
     logs: list[LogEntry] = Field(default_factory=list)
     error: str | None = None
@@ -366,7 +367,8 @@ def run_extraction(project: ProjectInfo, revision: int, status: ExtractionStatus
         update('raster')
         image = page_image(project, status.page)
         table, logs, evidence = run_with_evidence(image, auto_lithology=status.auto_lithology,
-                                                 cancelled=cancelled, progress=update, ore_legend=status.ore_legend)
+                                                 cancelled=cancelled, progress=update, ore_legend=status.ore_legend,
+                                                 lithology_legend=status.lithology_legend)
         with EXTRACTION_LOCK, TABLE_LOCK:
             if cancelled.is_set():
                 raise ExtractionCancelled
@@ -418,7 +420,7 @@ def run_extraction(project: ProjectInfo, revision: int, status: ExtractionStatus
         return None
 
 
-def queue_extraction(project_id: str, page: int, auto_lithology: bool, ore_legend: OreLegend | None):
+def queue_extraction(project_id: str, page: int, auto_lithology: bool, ore_legend: OreLegend | None, lithology_legend: str | None = None):
     with EXTRACTION_LOCK, TABLE_LOCK:
         project = get_project(project_id)
         if not 1 <= page <= project.page_count:
@@ -434,7 +436,8 @@ def queue_extraction(project_id: str, page: int, auto_lithology: bool, ore_legen
         if len(ACTIVE_EXTRACTIONS) >= 16:
             raise HTTPException(503, 'Очередь распознавания заполнена. Повторите попытку позже.')
         status = ExtractionStatus(id=store.new_id(), page=page, auto_lithology=auto_lithology,
-                                  started_at=datetime.now(timezone.utc), ore_legend=ore_legend)
+                                  started_at=datetime.now(timezone.utc), ore_legend=ore_legend,
+                                  lithology_legend=lithology_legend)
         revision = store.project_revision(project)
         store.write_json(extraction_path(project, status.id), status.model_dump_json(indent=2))
         cancelled = Event()
@@ -461,8 +464,9 @@ def extraction_status(project: ProjectInfo, job_id: str) -> ExtractionStatus:
 
 @app.post('/api/projects/{project_id}/extract', status_code=202, response_model=ExtractionStatus)
 def extract_project(project_id: str, page: int = 1, auto_lithology: bool = True,
-                    ore_legend: OreLegend | None = None) -> ExtractionStatus:
-    status, _ = queue_extraction(project_id, page, auto_lithology, ore_legend)
+                    ore_legend: OreLegend | None = None,
+                    lithology_legend: Literal['appendix-10', 'appendix-23', 'appendix-66'] | None = None) -> ExtractionStatus:
+    status, _ = queue_extraction(project_id, page, auto_lithology, ore_legend, lithology_legend)
     with EXTRACTION_LOCK:
         return status.model_copy(deep=True)
 
@@ -501,8 +505,9 @@ def cancel_extraction(project_id: str, job_id: str) -> ExtractionStatus:
 
 @app.post('/api/projects/{project_id}/process', response_model=ProcessResult)
 def process_project(project_id: str, page: int = 1, auto_lithology: bool = True,
-                    ore_legend: OreLegend | None = None) -> ProcessResult:
-    status, future = queue_extraction(project_id, page, auto_lithology, ore_legend)
+                    ore_legend: OreLegend | None = None,
+                    lithology_legend: Literal['appendix-10', 'appendix-23', 'appendix-66'] | None = None) -> ProcessResult:
+    status, future = queue_extraction(project_id, page, auto_lithology, ore_legend, lithology_legend)
     result = future.result()
     if result is None:
         raise HTTPException(status.error_status or 409, status.error or 'Распознавание отменено.')

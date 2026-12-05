@@ -1,0 +1,526 @@
+{
+  "schema_version": "1.0.0",
+  "legend_id": "appendix-66",
+  "matcher": "glyph_chamfer",
+  "source": "папка 2.pdf, PDF page 24",
+  "classes": [
+    {
+      "class_id": "dense_basalt",
+      "description": "Базальты плотные тонкозернистые массивные с редкими мелкими порами",
+      "templates": [
+        "dense_basalt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        807.0,
+        153.0,
+        834.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "coarse_porous_basalt",
+      "description": "Базальты крупнопористые, пузырчатые, иногда шлаковидные",
+      "templates": [
+        "coarse_porous_basalt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        860.0,
+        153.0,
+        887.0
+      ],
+      "subregion": "rising_upper"
+    },
+    {
+      "class_id": "fine_porous_basalt",
+      "description": "Базальты мелкопористые",
+      "templates": [
+        "fine_porous_basalt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        860.0,
+        153.0,
+        887.0
+      ],
+      "subregion": "rising_lower"
+    },
+    {
+      "class_id": "tuff_breccia",
+      "description": "Туфы разнообломочные, туфобрекчии, конглобрекчии",
+      "templates": [
+        "tuff_breccia.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        912.0,
+        153.0,
+        939.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "volcanic_glass",
+      "description": "Вулканические стёкла, гиалокластиты",
+      "templates": [
+        "volcanic_glass.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        962.0,
+        153.0,
+        989.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "ash_tuff",
+      "description": "Пепловые туфы",
+      "templates": [
+        "ash_tuff.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1009.0,
+        153.0,
+        1036.0
+      ],
+      "subregion": "rising_upper"
+    },
+    {
+      "class_id": "tuff_sand",
+      "description": "Туфопески",
+      "templates": [
+        "tuff_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1009.0,
+        153.0,
+        1036.0
+      ],
+      "subregion": "rising_lower"
+    },
+    {
+      "class_id": "tuff_silt",
+      "description": "Туфоалевриты, диатомиты",
+      "templates": [
+        "tuff_silt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1060.0,
+        153.0,
+        1087.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "clay",
+      "description": "Глины",
+      "templates": [
+        "clay.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1116.0,
+        153.0,
+        1143.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "silt",
+      "description": "Алевриты",
+      "templates": [
+        "silt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1172.0,
+        153.0,
+        1199.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "grit",
+      "description": "Дресвяники",
+      "templates": [
+        "grit.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1224.0,
+        153.0,
+        1251.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "fine_sand",
+      "description": "Пески мелкозернистые, слабосвязанные",
+      "templates": [
+        "fine_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1277.0,
+        153.0,
+        1304.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "mixed_grain_sand",
+      "description": "Пески разнозернистые, слабосвязанные",
+      "templates": [
+        "mixed_grain_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1329.0,
+        153.0,
+        1356.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "clayey_sand",
+      "description": "Пески глинистые, слабосвязанные",
+      "templates": [
+        "clayey_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1381.0,
+        153.0,
+        1408.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "silty_sand",
+      "description": "Пески алевритистые, слабосвязанные",
+      "templates": [
+        "silty_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1433.0,
+        153.0,
+        1460.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "gritty_sand",
+      "description": "Пески дресвянистые, хлидолиты, слабосвязанные",
+      "templates": [
+        "gritty_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1483.0,
+        153.0,
+        1510.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "compacted_clay_grit",
+      "description": "Уплотнённые глинисто-дресвянистые, дресвянисто-глинистые отложения",
+      "templates": [
+        "compacted_clay_grit.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1538.0,
+        153.0,
+        1565.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "rubble_grit",
+      "description": "Щебнисто-дресвянистые отложения",
+      "templates": [
+        "rubble_grit.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1593.0,
+        153.0,
+        1620.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "pebble_gravel",
+      "description": "Галечно-гравийные отложения",
+      "templates": [
+        "pebble_gravel.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1650.0,
+        153.0,
+        1677.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "pebbles",
+      "description": "Галечники",
+      "templates": [
+        "pebbles.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1704.0,
+        153.0,
+        1731.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "pebbly_sand",
+      "description": "Галечно-песчаные отложения, слабосвязанные",
+      "templates": [
+        "pebbly_sand.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        86.0,
+        1756.0,
+        153.0,
+        1783.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "mesozoic_basalt",
+      "description": "Базальты (мезозойские)",
+      "templates": [
+        "mesozoic_basalt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        919.0,
+        863.0,
+        946.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "metamorphic_sandstone",
+      "description": "Метаморфизованные песчаники",
+      "templates": [
+        "metamorphic_sandstone.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        976.0,
+        863.0,
+        1003.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "metamorphic_silt",
+      "description": "Метаморфизованные алевриты",
+      "templates": [
+        "metamorphic_silt.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1036.0,
+        863.0,
+        1063.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "gneiss",
+      "description": "Гнейсы",
+      "templates": [
+        "gneiss.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1092.0,
+        863.0,
+        1119.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "marbled_limestone",
+      "description": "Известняки мраморизованные",
+      "templates": [
+        "marbled_limestone.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1143.0,
+        863.0,
+        1170.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "dolomitic_limestone",
+      "description": "Известняки доломитизированные",
+      "templates": [
+        "dolomitic_limestone.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1201.0,
+        863.0,
+        1228.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "schist",
+      "description": "Кристаллические сланцы",
+      "templates": [
+        "schist.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1260.0,
+        863.0,
+        1287.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "leucocratic_granite",
+      "description": "Граниты средне-крупнозернистые, преимущественно лейкократового облика",
+      "templates": [
+        "leucocratic_granite.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1313.0,
+        863.0,
+        1340.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "diorite",
+      "description": "Диориты",
+      "templates": [
+        "diorite.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1371.0,
+        863.0,
+        1398.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "granodiorite",
+      "description": "Гранодиориты",
+      "templates": [
+        "granodiorite.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1429.0,
+        863.0,
+        1456.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "syenite",
+      "description": "Сиениты",
+      "templates": [
+        "syenite.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1485.0,
+        863.0,
+        1512.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "biotite_granite",
+      "description": "Граниты роговообманково-биотитовые, биотитовые",
+      "templates": [
+        "biotite_granite.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1539.0,
+        863.0,
+        1566.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "granite_dike",
+      "description": "Дайки, жилы мелкозернистых гранитов",
+      "templates": [
+        "granite_dike.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1594.0,
+        863.0,
+        1621.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "metasomatite",
+      "description": "Метасоматиты",
+      "templates": [
+        "metasomatite.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1650.0,
+        863.0,
+        1677.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "weathered_basement",
+      "description": "Коры выветривания по кристаллическим породам фундамента",
+      "templates": [
+        "weathered_basement.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1712.0,
+        863.0,
+        1739.0
+      ],
+      "subregion": null
+    },
+    {
+      "class_id": "physical_weathering",
+      "description": "Дресвяно-щебнистая кора физического выветривания",
+      "templates": [
+        "physical_weathering.png"
+      ],
+      "legend_bbox_xyxy_at_2400": [
+        795.0,
+        1771.0,
+        863.0,
+        1798.0
+      ],
+      "subregion": null
+    }
+  ]
+}
