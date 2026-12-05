@@ -7,6 +7,7 @@ import { demoTrace, isLens, projectTrace, resolveTrace, type SectionTrace } from
 import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
 import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, type LayerCorrelation, type LayerRef,
   type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
+import { LensSelection } from './three/LensSelection';
 import { LinkPanel, ThreeFilters, ThreeLithologyLegend, ThreeSelection } from './three/ThreeDetails';
 import './style.css';
 
@@ -693,6 +694,9 @@ function App() {
               formatMeters={meters} canLocate={!!selectedLayerPosition && !imageFailed}
               onLocate={() => { if (selectedLayerPosition) locateOnSource({ point: selectedLayerPosition }); }} />}
           </>}
+          {isThree && selectedLens && <LensSelection name={selectedLens.name}
+            projection={projectedTraces.find(item => item.trace.id === selectedLens.id)}
+            geometryPending={!currentGeometry} formatMeters={meters} />}
           {rows.length ? <>
             {!isThree && hasMissing && <p className="table-warning">Сверьте с чертежом поля «Уточнить».</p>}
             {review.length > 0 && <p className="table-warning">Геологическая проверка: {review.length}. Выберите скважину, чтобы увидеть замечания.</p>}
