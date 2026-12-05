@@ -8,6 +8,8 @@ import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
 import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, type LayerCorrelation, type LayerRef,
   type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
 import { LensSelection } from './three/LensSelection';
+import { InterpretationTransferControls } from './three/InterpretationTransferControls';
+import { mergeInterpretation, readInterpretation, writeInterpretation, type TransferFile } from './three/interpretationTransfer';
 import { LinkPanel, ThreeFilters, ThreeLithologyLegend, ThreeSelection } from './three/ThreeDetails';
 import './style.css';
 
@@ -159,12 +161,25 @@ function App() {
     setActiveLink(undefined);
     setLinkDraft(undefined);
     setLinkMessage('');
-    try {
-      setSavedTraces(traceKey ? JSON.parse(localStorage.getItem(traceKey) ?? '[]') : []);
-    } catch { setSavedTraces([]); }
-    try {
-      setLinkDecisions(traceKey ? JSON.parse(localStorage.getItem(`${traceKey}:links`) ?? '[]') : []);
-    } catch { setLinkDecisions([]); }
+    function loadPageInterpretation() {
+      try {
+        const data = traceKey && readInterpretation(localStorage, traceKey);
+        setSavedTraces(data ? data.traces : []);
+        setLinkDecisions(data ? data.links : []);
+      } catch {
+        setSavedTraces([]);
+        setLinkDecisions([]);
+      }
+    }
+    loadPageInterpretation();
+    function sync(event: StorageEvent) {
+      if (traceKey && event.storageArea === localStorage &&
+          (event.key === null || [traceKey, `${traceKey}:links`, `${traceKey}:interpretation`].includes(event.key))) {
+        loadPageInterpretation();
+      }
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
   }, [traceKey]);
 
   function beginTrace(mode: TraceMode) {
@@ -186,10 +201,13 @@ function App() {
     if (!projectTrace(trace, geometry, sceneModel.wells)) {
       throw new Error('Весь контур должен находиться между скважинами с рабочей привязкой к листу.');
     }
-    const next = [...savedTraces.filter(item => item.id !== trace.id), trace];
-    try { localStorage.setItem(traceKey, JSON.stringify(next)); }
-    catch { throw new Error('В этом браузере не удалось сохранить разметку.'); }
-    setSavedTraces(next);
+    try {
+      const current = readInterpretation(localStorage, traceKey);
+      const next = [...current.traces.filter(item => item.id !== trace.id), trace];
+      writeInterpretation(localStorage, traceKey, { ...current, traces: next });
+      setSavedTraces(next);
+      setLinkDecisions(current.links);
+    } catch { throw new Error('В этом браузере не удалось сохранить разметку.'); }
     setActiveTrace(trace.id);
     if (!comparing) chooseView('three', true);
   }
@@ -212,19 +230,43 @@ function App() {
     return [layerRef(link.leftWell, link.left), layerRef(link.rightWell, link.right)] as const;
   }
 
-  function saveLinks(next: LinkDecision[]) {
+  function saveLinks(change: (links: LinkDecision[]) => LinkDecision[]) {
     if (!traceKey) return false;
-    try { localStorage.setItem(`${traceKey}:links`, JSON.stringify(next)); }
-    catch { setLinkMessage('Браузер не смог сохранить решение. Повторите попытку.'); return false; }
-    setLinkDecisions(next);
-    return true;
+    try {
+      const current = readInterpretation(localStorage, traceKey);
+      const next = change(current.links);
+      writeInterpretation(localStorage, traceKey, { ...current, links: next });
+      setSavedTraces(current.traces);
+      setLinkDecisions(next);
+      return true;
+    } catch { setLinkMessage('Браузер не смог сохранить решение. Повторите попытку.'); return false; }
+  }
+
+  function readTransfer() {
+    if (!traceKey) throw new Error('Откройте лист для переноса интерпретации.');
+    const data = readInterpretation(localStorage, traceKey);
+    return project?.demo && page === 1 && !data.traces.some(trace => trace.id === demoTrace.id)
+      ? { ...data, traces: [demoTrace, ...data.traces] } : data;
+  }
+
+  function applyTransfer(file: TransferFile) {
+    if (!traceKey) throw new Error('Откройте лист для переноса интерпретации.');
+    const current = readInterpretation(localStorage, traceKey);
+    const merged = mergeInterpretation(current, file, project?.demo && page === 1 ? demoTrace.id : undefined);
+    if (merged.traces || merged.links) {
+      try { writeInterpretation(localStorage, traceKey, merged.data); }
+      catch { throw new Error('Браузер не смог сохранить импортированную интерпретацию.'); }
+      setSavedTraces(merged.data.traces);
+      setLinkDecisions(merged.data.links);
+    }
+    return `Добавлено контуров — ${merged.traces}, решений по связям — ${merged.links}. ` +
+      `Пропущено по совпадающим ID: контуров — ${merged.skippedTraces}, решений — ${merged.skippedLinks}.`;
   }
 
   function decideLink(link: LayerCorrelation, status: LinkDecision['status'] | 'reset') {
     const [a, b] = endpoints(link), id = linkKey(a, b);
-    const next = status === 'reset' ? linkDecisions.filter(item => linkKey(item.a, item.b) !== id) :
-      updateLink(linkDecisions, { a, b, status });
-    if (!saveLinks(next)) return;
+    if (!saveLinks(links => status === 'reset' ? links.filter(item => linkKey(item.a, item.b) !== id) :
+      updateLink(links, { a, b, status }))) return;
     setActiveLink(status === 'rejected' ? undefined : id);
     setLinkMessage(status === 'confirmed' ? 'Связь подтверждена.' : status === 'rejected' ? 'Связь отклонена.' : 'Решение сброшено.');
   }
@@ -239,9 +281,11 @@ function App() {
     if (a.number === b.number) { setLinkMessage('Выберите слой в другой скважине.'); return; }
     const id = linkKey(a, b);
     const replaced = linkDraft.replace && endpoints(linkDraft.replace);
-    const next = replaced && linkKey(...replaced) !== id ?
-      updateLink(linkDecisions, { a: replaced[0], b: replaced[1], status: 'rejected' }) : linkDecisions;
-    if (!saveLinks(updateLink(next, { a, b, status: 'confirmed' }))) return;
+    if (!saveLinks(links => {
+      const next = replaced && linkKey(...replaced) !== id ?
+        updateLink(links, { a: replaced[0], b: replaced[1], status: 'rejected' }) : links;
+      return updateLink(next, { a, b, status: 'confirmed' });
+    })) return;
     setLinkDraft(undefined);
     setActiveLink(id);
     setLinkMessage('Связь подтверждена.');
@@ -796,6 +840,10 @@ function App() {
             {rows.length > 0 && canExtract && <button className="quiet" disabled={!!busy || imageFailed || !!placement || !!traceMode} onClick={process}>Распознать страницу</button>}
             <button className="quiet" onClick={() => download(true)} disabled={!rows.length || !!busy} aria-label="Скачать JSON для проверки">JSON</button>
             <button className="export" onClick={() => download()} disabled={!rows.length || !!busy}><Icon name="download" />Скачать XLSX</button></div>
+          {traceKey && imageUrl && <InterpretationTransferControls key={`${traceKey}:${imageUrl}`}
+            imageUrl={imageUrl} page={page} fileName={project.file_name}
+            disabled={traceControlsDisabled || imageFailed || !!linkDraft}
+            read={readTransfer} apply={applyTransfer} />}
           </>}
         </section>
        </div>}
