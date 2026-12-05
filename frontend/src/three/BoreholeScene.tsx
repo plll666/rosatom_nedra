@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createBoreholeRenderer } from './sceneRenderer';
+import { createBoreholeRenderer, interpretationColors } from './sceneRenderer';
 import type { CameraView, SceneHover } from './sceneRenderer';
 import type { LayerCorrelation, SceneGroup, SceneModel, SceneSelection } from './sceneData';
 import type { projectTrace, SectionTrace } from './sectionTraces';
@@ -37,8 +37,9 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
   const hasWells = model.wells.length > 0;
   const hasVisibleWells = model.wells.some(well => visibleWellNumbers.has(well.number));
   const showCorrelations = visibleGroups.has('correlations');
-  const hasVisibleCorrelations = model.correlations.some(({ leftWell, rightWell, status }) => status !== 'rejected' &&
-    visibleWellNumbers.has(leftWell.number) && visibleWellNumbers.has(rightWell.number));
+  const visibleCorrelations = showCorrelations ? model.correlations.filter(({ leftWell, rightWell, status }) =>
+    status !== 'rejected' && visibleWellNumbers.has(leftWell.number) && visibleWellNumbers.has(rightWell.number)) : [];
+  const showTraces = traces.length > 0 && visibleGroups.has('traces');
 
   useEffect(() => { dispatch.current = onSelect; }, [onSelect]);
   useEffect(() => { dispatchTrace.current = onTraceSelect; }, [onTraceSelect]);
@@ -116,13 +117,21 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
         {!reduceMotion && <button type="button" disabled={!hasVisibleWells} aria-pressed={autoRotate}
           onClick={() => setAutoRotate(active => !active)}>Автовращение</button>}
       </div>
-      <span className="borehole-scene__scale">
-        Расстояния между скважинами условные
-        {showCorrelations && (hasVisibleCorrelations
-          ? ' · Пунктир — предложения · Сплошная линия — подтверждённые связи'
-          : ' · Для видимых скважин нет подходящих связей')}
-        {!!traces.length && visibleGroups.has('traces') && ' · Охра — контуры с листа'}
-      </span>
+      <div className="borehole-scene__key" aria-label="Обозначения 3D-разреза">
+        {(visibleCorrelations.length > 0 || showTraces) && <ul>
+          {visibleCorrelations.some(link => !link.status) && <li>
+            <i className="proposed" style={{ color: interpretationColors.proposed }} aria-hidden="true" />Предполагаемая связь
+          </li>}
+          {visibleCorrelations.some(link => link.status === 'confirmed') && <li>
+            <i style={{ color: interpretationColors.confirmed }} aria-hidden="true" />Подтверждённая связь
+          </li>}
+          {showTraces && <li>
+            <i className="traced" style={{ color: interpretationColors.traced }} aria-hidden="true" />Контур с листа
+          </li>}
+        </ul>}
+        <small>Расстояния между скважинами условные</small>
+        {showCorrelations && !visibleCorrelations.length && hasVisibleWells && <small>Для видимых скважин нет подходящих связей</small>}
+      </div>
       {!hasVisibleWells && <p className="borehole-scene__message" role="status">Выберите скважины в фильтре</p>}
     </>}
     {unavailable && <p className="borehole-scene__message" role="status">

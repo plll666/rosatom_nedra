@@ -29,6 +29,8 @@ const front = new THREE.Vector3(0, 0, 1);
 const sameSelection = (a: SceneSelection | null, b: SceneSelection | null) =>
   a?.number === b?.number && a?.layerIndex === b?.layerIndex;
 
+export const interpretationColors = { proposed: '#53636a', confirmed: '#00766d', traced: '#a65b16' };
+
 export function createBoreholeRenderer(
   host: HTMLDivElement,
   labels: HTMLDivElement,
@@ -67,16 +69,15 @@ export function createBoreholeRenderer(
   const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x197ea9, roughness: .64 });
   const oreMaterial = new THREE.MeshStandardMaterial({ color: 0xba4439, roughness: .72 });
   const lowOreMaterial = new THREE.MeshStandardMaterial({ color: 0x5b8656, roughness: .72 });
-  const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x227e86 });
+  const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x075c73 });
   const hoverMaterial = new THREE.MeshBasicMaterial({ color: 0x719398 });
   const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
   const materials = new Map<string, THREE.MeshStandardMaterial>();
-  const dashedMaterial = new THREE.LineDashedMaterial({ color: 0x38656a, dashSize: 1.15, gapSize: .75,
-    transparent: true, opacity: .8 });
-  const confirmedMaterial = new THREE.LineBasicMaterial({ color: 0x00766d });
+  const dashedMaterial = new THREE.LineDashedMaterial({ color: interpretationColors.proposed, dashSize: 1.65, gapSize: 1.1 });
+  const confirmedMaterial = new THREE.LineBasicMaterial({ color: interpretationColors.confirmed });
   const selectedLine = new THREE.LineBasicMaterial({ color: 0x034b8c, depthTest: false });
-  const selectedDash = new THREE.LineDashedMaterial({ color: 0x034b8c, dashSize: 1.15, gapSize: .75, depthTest: false });
-  const traceLine = new THREE.LineBasicMaterial({ color: 0x8d501a });
+  const selectedDash = new THREE.LineDashedMaterial({ color: 0x034b8c, dashSize: 1.65, gapSize: 1.1, depthTest: false });
+  const traceLine = new THREE.LineBasicMaterial({ color: interpretationColors.traced });
   const traceFill = new THREE.MeshBasicMaterial({ color: 0xde9b36, side: THREE.DoubleSide,
     transparent: true, opacity: .72 });
   const selectedFill = new THREE.MeshBasicMaterial({ color: 0x59acd8, side: THREE.DoubleSide,
@@ -104,6 +105,18 @@ export function createBoreholeRenderer(
   const selectedTop = new THREE.Mesh(ring, outlineMaterial);
   const selectedBottom = new THREE.Mesh(ring, outlineMaterial);
   const hoveredTop = new THREE.Mesh(ring, hoverMaterial);
+  const bracketGeometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(1, 1, 0), new THREE.Vector3(0, 1, 0),
+  ]);
+  const focusBracket = new THREE.Line(bracketGeometry, new THREE.LineBasicMaterial({
+    color: 0x075c73, depthTest: false,
+  }));
+  focusBracket.visible = false;
+  focusBracket.renderOrder = 2;
+  const focus = new THREE.Group();
+  focus.add(focusBracket);
+  scene.add(focus);
   for (const outline of [selectedTop, selectedBottom, hoveredTop]) {
     outline.rotation.x = Math.PI / 2;
     outline.visible = false;
@@ -320,9 +333,15 @@ export function createBoreholeRenderer(
     const selectedRadius = radius * 1.09;
     selectedTop.visible = Boolean(chosen && (band || selection?.layerIndex === undefined));
     selectedBottom.visible = Boolean(band);
+    focusBracket.visible = selectedTop.visible;
     if (chosen) {
-      selectedTop.position.set(chosen.x, band ? band.topElevation - referenceElevation : chosen.top, 0);
+      const top = band ? band.topElevation - referenceElevation : chosen.top;
+      const bottom = band ? band.bottomElevation - referenceElevation : chosen.low;
+      selectedTop.position.set(chosen.x, top, 0);
       selectedTop.scale.set(selectedRadius, selectedRadius, 1.55);
+      focus.position.set(chosen.x, bottom, 0);
+      focusBracket.position.x = radius * 1.2;
+      focusBracket.scale.set(radius * .42, top - bottom, 1);
       if (band) {
         selectedBottom.position.set(chosen.x, band.bottomElevation - referenceElevation, 0);
         selectedBottom.scale.copy(selectedTop.scale);
@@ -339,6 +358,9 @@ export function createBoreholeRenderer(
     for (const well of wells) {
       well.label.classList.toggle('is-selected', well === chosen);
       well.label.setAttribute('aria-pressed', String(well === chosen));
+      const label = well === chosen && band && selection?.layerIndex !== undefined ?
+        `${well.number} · слой ${selection.layerIndex + 1}` : well.number;
+      if (well.label.textContent !== label) well.label.textContent = label;
     }
   }
 
@@ -404,6 +426,11 @@ export function createBoreholeRenderer(
       const seconds = lastFrameTime === undefined ? 0 : Math.min(.05, (time - lastFrameTime) / 1000);
       controls.update(seconds);
       lastFrameTime = time;
+    }
+    if (focusBracket.visible) {
+      camera.updateMatrixWorld();
+      const [rightX, , rightZ] = camera.matrixWorld.elements;
+      focus.rotation.y = Math.atan2(-rightZ, rightX);
     }
     renderer.render(scene, camera);
     for (const well of wells) {
@@ -566,8 +593,8 @@ export function createBoreholeRenderer(
       for (const material of [...materials.values(), dashedMaterial, confirmedMaterial, selectedLine, selectedDash,
         traceLine, traceFill, selectedFill,
         shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
-        outlineMaterial, hoverMaterial, hitMaterial]) material.dispose();
-      for (const geometry of [cylinders, ring, stripe]) geometry.dispose();
+        outlineMaterial, hoverMaterial, hitMaterial, focusBracket.material]) material.dispose();
+      for (const geometry of [cylinders, ring, stripe, bracketGeometry]) geometry.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();
