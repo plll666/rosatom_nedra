@@ -192,14 +192,6 @@ def page_image(project: ProjectInfo, page: int) -> Path:
     return UPLOAD_DIR / Path(project.image_url).name
 
 
-@app.get("/api/projects/{project_id}/annotation", response_model=Annotation | None)
-def get_annotation(project_id: str, page: int = 1) -> Annotation | None:
-    project = get_project(project_id)
-    if not 1 <= page <= project.page_count:
-        raise HTTPException(404, "Страница не найдена")
-    return project_annotation(project, page)
-
-
 def project_annotation(project: ProjectInfo, page: int) -> Annotation | None:
     saved = store.load_annotation(project, page)
     if saved is not None:
@@ -247,26 +239,6 @@ def get_evaluation(project_id: str, page: int = 1) -> dict:
     reviewed = store.load_annotation(project, page)
     return {'page': page, 'extractor': 'ocr-baseline', 'metrics': evaluate([(annotation.reference, prediction, {})]),
             'geometry': summarize_geometry(check_geometry(annotation.reference, proposal, reviewed))}
-
-
-@app.put("/api/projects/{project_id}/annotation", response_model=Annotation)
-def save_annotation(project_id: str, annotation: Annotation) -> Annotation:
-    project = get_project(project_id)
-    with Image.open(page_image(project, annotation.page)) as image:
-        if image.size != (annotation.width, annotation.height):
-            raise HTTPException(422, "Разметка не соответствует размеру изображения")
-    with ANNOTATION_LOCK:
-        # The general annotation editor never edits points linked to table rows.
-        current = project_annotation(project, annotation.page)
-        for well in current.wells if current else []:
-            existing = next((item for item in annotation.wells if item.number == well.number), None)
-            if existing is not None:
-                existing.table_layers = well.table_layers
-            elif well.table_layers:
-                annotation.wells.append(AnnotatedWell(number=well.number, table_layers=well.table_layers))
-        annotation = Annotation.model_validate(annotation.model_dump())
-        store.write_json(store.annotations_path(project, annotation.page), annotation.model_dump_json(indent=2))
-    return annotation
 
 
 class LayerPlacement(TableLayerPoint):

@@ -54,9 +54,8 @@ function App() {
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [imageFailed, setImageFailed] = useState(false);
-  const [annotationDirty, setAnnotationDirty] = useState(false);
   const [geometry, setGeometry] = useState<Geometry | null>(null);
-  const [annotationVersion, setAnnotationVersion] = useState(0);
+  const [layerPointVersion, setLayerPointVersion] = useState(0);
   const [hoveredWell, setHoveredWell] = useState<string>();
   const [highlighted, setHighlighted] = useState<FocusTarget & { tick: number }>();
   const focusSequence = useRef(0);
@@ -88,7 +87,7 @@ function App() {
     request<Geometry | null>(`/api/projects/${project.id}/geometry?page=${page}`, { signal: controller.signal })
       .then(setGeometry).catch(() => {});
     return () => controller.abort();
-  }, [project, page, annotationVersion]);
+  }, [project, page, layerPointVersion]);
 
   useEffect(() => {
     if (!highlighted) return;
@@ -119,7 +118,7 @@ function App() {
   }
 
   function upload(file?: File) {
-    if (!file || busy || annotationDirty || placement || editing) return;
+    if (!file || busy || placement || editing) return;
     void run('Загрузка файла…', async () => {
       const body = new FormData(); body.append('file', file);
       showProject(await request<Project>('/api/projects', { method: 'POST', body }));
@@ -204,8 +203,8 @@ function App() {
   }
 
   const fileActions = <div className="actions">
-    <button className="primary" disabled={!!busy || annotationDirty || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
-    <button className="quiet" disabled={!!busy || annotationDirty || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
+    <button className="primary" disabled={!!busy || !!placement || !!editing} onClick={() => fileInput.current?.click()}><Icon name="upload" />Загрузить рисунок</button>
+    <button className="quiet" disabled={!!busy || !!placement || !!editing} onClick={openSample}>Открыть пример</button>
   </div>;
 
   return <>
@@ -229,19 +228,19 @@ function App() {
             <button className="quiet legend-button" type="button" onClick={() => setShowLegend(true)}>Условные обозначения</button>
           </div>
           {imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}`} src={imageUrl} page={page} projectId={project.id}
-            zoom={zoom} reference={project.table} wellNumbers={rows.map(well => well.number)} failed={() => { setImageFailed(true); setPlacement(undefined); }} onDirty={setAnnotationDirty}
-            onSaved={() => setAnnotationVersion(value => value + 1)} geometry={geometry} selected={hoveredWell ?? selected?.number}
+            zoom={zoom} failed={() => { setImageFailed(true); setPlacement(undefined); }}
+            onSaved={() => setLayerPointVersion(value => value + 1)} geometry={geometry} selected={hoveredWell ?? selected?.number}
             placement={placement} stopPlacement={() => setPlacement(undefined)}
-            onHover={setHoveredWell} highlighted={highlighted} onLocate={locate} scaleControls={<div className="zoom" role="group" aria-label="Масштаб чертежа">
+            onHover={setHoveredWell} highlighted={highlighted} scaleControls={<div className="zoom" role="group" aria-label="Масштаб чертежа">
               <button title="Уменьшить" aria-label="Уменьшить" disabled={zoom <= 1} onClick={() => setZoom(Math.max(1, zoom / 1.5))}><Icon name="minus" /></button>
               <button title="По ширине панели" aria-label="По ширине панели" onClick={() => setZoom(1)}><Icon name="fit" /><span>{zoom === 1 ? 'По ширине' : `${Math.round(zoom * 100)}%`}</span></button>
               <button title="Увеличить" aria-label="Увеличить" disabled={zoom >= 6} onClick={() => setZoom(Math.min(6, zoom * 1.5))}><Icon name="plus" /></button>
             </div>} /> :
              <div className="viewer"><div className="empty"><Icon name="image" /><strong>Не удалось открыть страницу</strong><p>Попробуйте выбрать другую страницу или загрузить файл заново.</p></div></div>}
            <div className="panel-foot"><span>Исходный лист</span>{project.page_count > 1 && <div className="pager">
-            <button disabled={page === 1 || !!busy || annotationDirty || !!placement} onClick={() => { setPage(page - 1); setImageFailed(false); }} aria-label="Предыдущая страница">‹</button>
+            <button disabled={page === 1 || !!busy || !!placement} onClick={() => { setPage(page - 1); setImageFailed(false); }} aria-label="Предыдущая страница">‹</button>
             <span>Страница {page} из {project.page_count}</span>
-            <button disabled={page === project.page_count || !!busy || annotationDirty || !!placement} onClick={() => { setPage(page + 1); setImageFailed(false); }} aria-label="Следующая страница">›</button>
+            <button disabled={page === project.page_count || !!busy || !!placement} onClick={() => { setPage(page + 1); setImageFailed(false); }} aria-label="Следующая страница">›</button>
           </div>}</div>
         </section>
         <section className="panel data-panel">
@@ -290,7 +289,7 @@ function App() {
                   {selectedGeometry.rms_m != null && selectedGeometry.rms_m > .5 && <> Допуск 0,5 м превышен.
                     {waterDepth != null && selected.mouth_elevation != null && selected.water_elevation != null && <><br />Глубина по листу: {meters(waterDepth)} м; по таблице: {meters(selected.mouth_elevation - selected.water_elevation)} м.</>}</>}
                   </p>
-                </> : <p>Геометрия недоступна. Поставьте устье и забой через «Разметить лист».</p>}
+                </> : <p>Положение устья и забоя на чертеже недоступно.</p>}
                 {selected.layers.length ? <table><thead><tr><th>№</th><th>Подошва, м</th><th>Литология</th></tr></thead><tbody>{selected.layers.map((layer, index) => {
                   const position = geometry?.manual_layers?.[selected.number]?.find(item => item.index === index)
                     ?? selectedGeometry?.layers.find(item => item.index === index);
@@ -299,7 +298,7 @@ function App() {
                   return <tr key={index}><td>{index + 1}</td><td>{elevation === null ? <Missing field={`подошва слоя ${index + 1}`} /> : <>
                     {position && !imageFailed ? <button className="layer-link" disabled={!!placement} onClick={() => locate({ point: position })}
                       aria-label={`Показать подошву ${index + 1}: ${value} м`}>{value}</button> : value}
-                    {!imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!busy || annotationDirty}
+                    {!imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!busy}
                       aria-label={`${position ? 'Уточнить' : 'Указать'} подошву слоя ${index + 1} на чертеже`}
                       onClick={() => { setHighlighted(undefined); setPlacement({ number: selected.number, index, elevation }); }}>
                       {position ? 'Уточнить точку' : 'Указать на чертеже'}
