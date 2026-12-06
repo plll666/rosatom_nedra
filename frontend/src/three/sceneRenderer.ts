@@ -5,6 +5,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { layerRef, linkKey, type LayerCorrelation, type SceneGroup, type SceneInterval, type SceneModel, type SceneSelection } from './sceneData';
 import type { projectTrace, SectionTrace } from './sectionTraces';
+import type { MetricProfileLayout } from './profileLayout';
 
 export type CameraView = 'fit' | 'front' | 'isometric';
 export type SceneHover = { text: string; x: number; y: number } | null;
@@ -94,6 +95,7 @@ export function createBoreholeRenderer(
   scene.add(root);
   let grid: THREE.GridHelper | undefined;
   let wells: ViewWell[] = [];
+  let isMetric = false;
   let correlations: CorrelationMesh[] = [];
   let selectedTrace: string | undefined;
   let selectedLink: string | undefined;
@@ -166,8 +168,11 @@ export function createBoreholeRenderer(
     correlations = [];
   }
 
-  function setModel(model: SceneModel, traces: readonly NonNullable<ReturnType<typeof projectTrace>>[]) {
-    const previousNumbers = wells.map(well => well.number).join('\u0000');
+  function setModel(model: SceneModel, traces: readonly NonNullable<ReturnType<typeof projectTrace>>[],
+                    metricLayout: MetricProfileLayout | null) {
+    const previousWells = wells;
+    const previousMetric = isMetric;
+    isMetric = metricLayout !== null;
     clearCorrelations();
     root.clear();
     labels.replaceChildren();
@@ -181,7 +186,7 @@ export function createBoreholeRenderer(
       schedule();
       return;
     }
-    // Only the render elevation is relative; all tooltips and cards use the source values.
+    // The scene uses relative coordinates; tooltips and cards use source elevations.
     referenceElevation = Math.max(...model.wells.map(well => well.mouthElevation));
     const minX = Math.min(...model.wells.map(well => well.x));
     const maxX = Math.max(...model.wells.map(well => well.x));
@@ -193,8 +198,9 @@ export function createBoreholeRenderer(
     const heightSpan = Math.max(12, referenceElevation - firstBottom);
     const spacing = THREE.MathUtils.clamp(heightSpan * .24, 8, 35);
     radius = THREE.MathUtils.clamp(spacing * .18, 1.3, 5.2);
-    extent = Math.max(18, (maxX - minX) * spacing + spacing * 2, heightSpan);
-    const renderX = (x: number) => (x - (minX + maxX) / 2) * spacing;
+    const widthSpan = metricLayout?.span ?? (maxX - minX) * spacing;
+    extent = Math.max(18, widthSpan + spacing * 2, heightSpan);
+    const renderX = metricLayout?.renderX ?? ((x: number) => (x - (minX + maxX) / 2) * spacing);
 
     wells = model.wells.map(well => {
       const x = renderX(well.x);
@@ -306,7 +312,11 @@ export function createBoreholeRenderer(
     }
     applyVisibility();
     styleInterpretations();
-    if (previousNumbers !== wells.map(well => well.number).join('\u0000')) moveCamera('isometric');
+    if (previousWells.length !== wells.length || wells.some((well, index) => well.number !== previousWells[index].number)) {
+      moveCamera('isometric');
+    } else if (previousMetric !== isMetric || (isMetric && wells.some((well, index) => well.x !== previousWells[index].x))) {
+      moveCamera('fit');
+    }
     schedule();
   }
 

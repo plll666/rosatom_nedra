@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createBoreholeRenderer, interpretationColors } from './sceneRenderer';
 import type { CameraView, SceneHover } from './sceneRenderer';
+import { metricProfileLayout } from './profileLayout';
+import type { ProfileReferenceData } from './ProfileReference';
 import type { LayerCorrelation, SceneGroup, SceneModel, SceneSelection } from './sceneData';
 import type { projectTrace, SectionTrace } from './sectionTraces';
 import './scene.css';
 
 type Props = {
   model: SceneModel;
+  profileReference?: ProfileReferenceData | null;
   visibleWellNumbers: ReadonlySet<string>;
   visibleGroups: ReadonlySet<SceneGroup>;
   selection: SceneSelection | null;
@@ -22,7 +25,7 @@ const cameraViews: ReadonlyArray<[CameraView, string]> = [
   ['fit', 'Вписать'], ['front', 'Вид спереди'], ['isometric', 'Изометрия'],
 ];
 
-export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups, selection, onSelect, traces,
+export default function BoreholeScene({ model, profileReference, visibleWellNumbers, visibleGroups, selection, onSelect, traces,
   onTraceSelect, onLinkSelect, activeTrace, activeLink }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -34,6 +37,7 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
   const [unavailable, setUnavailable] = useState(false);
   const [autoRotate, setAutoRotate] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const metricLayout = useMemo(() => metricProfileLayout(model.wells, profileReference), [model.wells, profileReference]);
   const hasWells = model.wells.length > 0;
   const hasVisibleWells = model.wells.some(well => visibleWellNumbers.has(well.number));
   const showCorrelations = visibleGroups.has('correlations');
@@ -89,8 +93,8 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
   }, [visibleWellNumbers, visibleGroups, hasWells, unavailable]);
 
   useEffect(() => {
-    renderer.current?.setModel(model, traces);
-  }, [model, traces, hasWells, unavailable]);
+    renderer.current?.setModel(model, traces, metricLayout);
+  }, [model, traces, metricLayout, hasWells, unavailable]);
 
   useEffect(() => {
     renderer.current?.setSelection(selection);
@@ -130,7 +134,7 @@ export default function BoreholeScene({ model, visibleWellNumbers, visibleGroups
             {traces.some(item => item.base) && <small className="borehole-scene__trace-note">(обводка поверх скважин)</small>}
           </li>}
         </ul>}
-        <small>Расстояния между скважинами условные</small>
+        <small>{metricLayout ? 'Расстояния вдоль профиля в метрах' : 'Расстояния между скважинами условные'}</small>
         {showCorrelations && !visibleCorrelations.length && hasVisibleWells && <small>Для видимых скважин нет подходящих связей</small>}
       </div>
       {!hasVisibleWells && <p className="borehole-scene__message" role="status">Выберите скважины в фильтре</p>}
