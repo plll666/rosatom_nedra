@@ -63,16 +63,17 @@ def load_horizontal_scale(project: ProjectInfo, page: int) -> HorizontalScale | 
 
 
 def save_project_with_layer_remap(project: ProjectInfo, previous: Borehole, well: Borehole,
-                                  sources: list[int | None], *, drawing: int) -> None:
-    """Move table-linked points only; independent geological annotations stay intact."""
+                                  sources: list[int | None], *, drawing: int,
+                                  annotation: Annotation | None = None) -> None:
+    """Remap indexed observations; independent geological annotations stay intact."""
     path = annotations_path(project, drawing)
-    if not path.is_file():
+    original = path.read_text(encoding='utf-8') if path.is_file() else None
+    annotation = annotation or (Annotation.model_validate_json(original) if original is not None else None)
+    if annotation is None:
         save_project(project)
         return
-    original = path.read_text(encoding='utf-8')
-    annotation = Annotation.model_validate_json(original)
     annotated = next((item for item in annotation.wells if item.number == previous.number), None)
-    if not annotated or not annotated.table_layers:
+    if not annotated:
         save_project(project)
         return
     points = annotated.table_layers
@@ -81,14 +82,21 @@ def save_project_with_layer_remap(project: ProjectInfo, previous: Borehole, well
         if source is not None and source in points and points[source].elevation == previous.layers[source].bottom_elevation
         and points[source].elevation == well.layers[index].bottom_elevation
     }
-    changed = annotated.table_layers != points
+    observed = annotated.layer_points
+    annotated.layer_points = {index: observed[source] for index, source in enumerate(sources)
+                             if source is not None and source in observed
+                             and observed[source].elevation == well.layers[index].bottom_elevation}
+    changed = annotated.table_layers != points or annotated.layer_points != observed
     if changed:
         write_json(path, annotation.model_dump_json(indent=2))
     try:
         save_project(project)
     except OSError:
         if changed:
-            write_json(path, original)
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_json(path, original)
         raise
 
 

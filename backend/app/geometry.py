@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .evaluation.annotation import Annotation, Point
+from .evaluation.annotation import Annotation, Boundary, Point
 from .models import TableData
 
 
@@ -37,6 +37,11 @@ class LayerPosition(Point):
     index: int
 
 
+class BoundaryPosition(LayerPosition):
+    source: Literal['ocr_boundary', 'calibrated']
+    estimated_elevation: float | None = None
+
+
 class LithologySuggestion(BaseModel):
     index: int
     names: list[str]
@@ -54,7 +59,7 @@ class WellGeometry(BaseModel):
     m_per_px: float
     water_residual_m: float | None
     rms_m: float | None
-    layers: list[LayerPosition]
+    layers: list[BoundaryPosition]
 
 
 class HorizontalScaleInput(BaseModel):
@@ -110,8 +115,48 @@ class PageGeometry(BaseModel):
 def annotation_from_ocr(evidence: dict, page: int) -> Annotation | None:
     if not evidence.get('anchors'):
         return None
-    return Annotation.model_validate({'page': page, 'width': evidence['width'], 'height': evidence['height'],
-                                      'wells': evidence['anchors']})
+    annotation = Annotation.model_validate({'page': page, 'width': evidence['width'], 'height': evidence['height'],
+                                            'wells': evidence['anchors']})
+    # Older evidence kept only boundaries with numeric labels in anchors. The
+    # engine's pixel observations are still available and must not be discarded.
+    engine_wells = {str(well['number']['value']): well
+                    for well in evidence.get('engine_result', {}).get('wells', [])}
+    for well in annotation.wells:
+        engine = engine_wells.get(well.number)
+        if engine is not None and not well.layer_points:
+            well.layer_points = {index: Boundary(x=xy[0], y=xy[1],
+                elevation=layer['bottom_elevation_m']['value'],
+                lithology=layer['lithology_description']['value'] or '')
+                for index, layer in enumerate(engine['layers']) if (xy := layer.get('bottom_point_px')) is not None}
+        # These points came from OCR, not from the manual point endpoint.
+        if engine is not None:
+            well.table_layers = {}
+    return annotation
+
+
+def merge_annotations(automatic: Annotation | None, saved: Annotation | None) -> Annotation | None:
+    if saved is None:
+        return automatic
+    if automatic is None or (automatic.page, automatic.width, automatic.height) != (saved.page, saved.width, saved.height):
+        return saved
+    result = automatic.model_copy(deep=True)
+    by_number = {well.number: well for well in result.wells}
+    for manual in saved.wells:
+        target = by_number.get(manual.number)
+        if target is None:
+            result.wells.append(manual.model_copy(deep=True))
+            continue
+        for field in ('mouth', 'bottom', 'water'):
+            if (value := getattr(manual, field)) is not None:
+                setattr(target, field, value.model_copy(deep=True))
+        for field in ('layers', 'ore'):
+            if getattr(manual, field):
+                setattr(target, field, getattr(manual, field))
+        target.table_layers.update(manual.table_layers)
+        if 'layer_points' in manual.model_fields_set:
+            target.layer_points = manual.layer_points
+    result.reference = saved.reference
+    return result
 
 
 def calibrate(annotation: Annotation, table: TableData) -> PageGeometry:
@@ -145,11 +190,18 @@ def calibrate(annotation: Annotation, table: TableData) -> PageGeometry:
                     if observed_water is not None and row.water_elevation is not None else None)
         positions = []
         for index, layer in enumerate(row.layers):
+            observed = anchor.layer_points.get(index)
+            if observed is not None and observed.elevation == layer.bottom_elevation:
+                estimate = axis.elevation_at(observed.y)
+                if estimate is not None:
+                    positions.append(BoundaryPosition(index=index, x=observed.x, y=observed.y,
+                        source='ocr_boundary', estimated_elevation=estimate if layer.bottom_elevation is None else None))
+                    continue
             if layer.bottom_elevation is None:
                 continue
             point = axis.point_at(layer.bottom_elevation)
             if point is not None:
-                positions.append(LayerPosition(index=index, x=point.x, y=point.y))
+                positions.append(BoundaryPosition(index=index, x=point.x, y=point.y, source='calibrated'))
         wells.append(WellGeometry(number=row.number, mouth=mouth, bottom=bottom, water=anchor.water,
                                    water_table_point=water_table_point,
                                    mouth_elevation=row.mouth_elevation, bottom_depth_m=depth,

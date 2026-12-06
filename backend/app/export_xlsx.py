@@ -117,12 +117,24 @@ def read_workbook(source) -> TableData:
             extra_rows = [row for row in sheet.iter_rows(min_row=2, max_col=4, values_only=True)
                           if any(value is not None for value in row)]
         extended = {str(row[0]) for row in extra_rows}
-        rows = workbook["Sheet1"].iter_rows(min_row=2, max_col=43, values_only=True)
+        main = workbook['Sheet1']
+        headers = next(main.iter_rows(max_row=1, values_only=True))
+        count_column = headers.index('Количество слоёв') if 'Количество слоёв' in headers else None
+        rows = main.iter_rows(min_row=2, max_col=max(43, len(headers)), values_only=True)
+        def layers(row):
+            if count_column is None:
+                return [Layer(bottom_elevation=row[i], description=row[i + 1] or '')
+                        for i in range(3, 39, 2) if row[i] is not None or row[i + 1] or str(row[0]) in extended]
+            count = row[count_column]
+            if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= MAX_LAYERS_PER_WELL:
+                raise ValueError('Неверное количество слоёв на листе Sheet1.')
+            columns = [3 + 2 * i if i < MAX_LAYER_PAIRS else 43 + 2 * (i - MAX_LAYER_PAIRS) for i in range(count)]
+            if any(i + 1 >= count_column for i in columns):
+                raise ValueError('Недостаточно колонок для указанного количества слоёв.')
+            return [Layer(bottom_elevation=row[i], description=row[i + 1] or '') for i in columns]
         table = TableData(boreholes=[
             Borehole(number=str(row[0]), mouth_elevation=row[1], water_elevation=row[2],
-                     layers=[Layer(bottom_elevation=row[i], description=row[i + 1] or "")
-                             for i in range(3, 39, 2) if row[i] is not None or row[i + 1]
-                             or str(row[0]) in extended],
+                     layers=layers(row),
                      uranium_001=UraniumInterval(top=row[39], bottom=row[40]),
                      uranium_below_001=UraniumInterval(top=row[41], bottom=row[42]))
             for row in rows if row[0] is not None
@@ -206,11 +218,18 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
                     f'Нижняя граница {second_threshold}, м от устья'])
 
     widths = [17, 19, 22] + [18, 36] * MAX_LAYER_PAIRS + [19, 19, 21, 21]
+    layer_capacity = max(MAX_LAYER_PAIRS, max((len(well.layers) for well in table.boreholes), default=0))
+    for index in range(MAX_LAYER_PAIRS + 1, layer_capacity + 1):
+        headers.extend([f'Абсолютная отметка подошвы слоя {index}', f'Описание слоя {index}'])
+        widths.extend([18, 36])
+    if layer_capacity > MAX_LAYER_PAIRS:
+        headers.append('Количество слоёв')
+        widths.append(17)
     header_lines = 1
     for col, (title, width) in enumerate(zip(headers, widths), start=1):
         cell = ws.cell(row=1, column=col, value=title)
         cell.font = HEADER_FONT
-        group = 0 if col <= 3 else 3 if col >= 40 else 1 + ((col - 4) // 2) % 2
+        group = 0 if col <= 3 else 3 if 40 <= col <= 43 else 1 + ((col - 4) // 2) % 2
         cell.fill = HEADER_FILLS[group]
         cell.alignment = CENTER
         ws.column_dimensions[get_column_letter(col)].width = width
@@ -255,6 +274,19 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
                 if interval.bottom is None:
                     missing.add(col + 1)
 
+        for index in range(MAX_LAYER_PAIRS, layer_capacity):
+            layer = borehole.layers[index] if index < len(borehole.layers) else None
+            values.extend([layer.bottom_elevation if layer else None, layer.description if layer else None])
+            col = 44 + 2 * (index - MAX_LAYER_PAIRS)
+            if layer is not None:
+                if layer.bottom_elevation is None:
+                    missing.add(col)
+                if not layer.description.strip():
+                    missing.add(col + 1)
+                row_lines = max(row_lines, wrapped_lines(layer.description, 31))
+        if layer_capacity > MAX_LAYER_PAIRS:
+            values.append(len(borehole.layers))
+
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=row_idx, column=col, value=value)
             if isinstance(value, str):
@@ -264,7 +296,7 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
             cell.font = NUMBER_FONT if col == 1 else CELL_FONT
             cell.fill = ROW_FILLS[row_idx % 2]
             cell.border = SECTION_BORDER if col >= 4 and col % 2 == 0 else BORDER
-            cell.alignment = LEFT if col == 1 or (4 <= col <= 39 and col % 2 == 1) else CENTER
+            cell.alignment = LEFT if col == 1 or (col >= 4 and col % 2 == 1 and col not in (41, 43)) else CENTER
             if col in missing:
                 field = headers[col - 1] if col not in (40, 41) else f'{"Верхняя" if col == 40 else "Нижняя"} граница {first_threshold}'
                 cell.comment = Comment(f'Заполните значение по исходному разрезу: {field}.', 'Росатом Недра')
@@ -277,12 +309,13 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
     last_row = len(table.boreholes) + 1
     for col in ('A', 'B'):
         highlight_missing(ws, col, 2, last_row)
-    for col in range(4, 44, 2):
+    for col in [*range(4, 44, 2), *range(44, 44 + 2 * (layer_capacity - MAX_LAYER_PAIRS), 2)]:
         left, right = map(get_column_letter, (col, col + 1))
         highlight_missing(ws, left, 2, last_row, right)
         highlight_missing(ws, right, 2, last_row, left)
-        if col < 40:
-            rows = (row for row, count in enumerate(layer_counts, start=2) if count >= (col - 4) // 2 + 1)
+        if col < 40 or col >= 44:
+            layer_number = (col - 4) // 2 + 1 if col < 40 else MAX_LAYER_PAIRS + (col - 44) // 2 + 1
+            rows = (row for row, count in enumerate(layer_counts, start=2) if count >= layer_number)
         else:
             rows = sorted(interval_rows[col])
         # Относительная ссылка проверяет каждую ячейку ожидаемой пары отдельно.
@@ -296,8 +329,6 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
     ws.sheet_properties.tabColor = "315860"
     ws.row_dimensions[1].height = 15 * header_lines + 12
 
-    add_layer_overflow_sheet(wb, table, issues)
-    add_check_sheet(wb, issues)
     return wb
 
 

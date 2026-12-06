@@ -28,7 +28,7 @@ export function getLayerEvidence(
   const calibrated = geometry?.wells.find(well => well.number === wellNumber)?.layers
     .find(point => matchesPosition(point, layerIndex));
   const bottom: BottomEvidence = manual ? { kind: geometry?.source === 'ocr' ? 'ocr' : 'manual', point: manual }
-    : calibrated ? { kind: 'calibrated', point: calibrated }
+    : calibrated ? { kind: calibrated.source === 'ocr_boundary' ? 'ocr' : 'calibrated', point: calibrated }
     : { kind: 'missing', point: null };
 
   const suggestion = geometry?.lithology_suggestions?.[wellNumber]?.find(item => item.index === layerIndex);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildSceneModel, interpretCorrelations, layerRef, updateLink } from '../src/three/sceneData.ts';
-import { validLens, projectTrace, ribbonBounds, resolveTrace } from '../src/three/sectionTraces.ts';
+import { detachWellAnchors, validLens, projectTrace, ribbonBounds, resolveTrace } from '../src/three/sectionTraces.ts';
 
 const emptyOre = { top: null, bottom: null };
 const layer = (bottom_elevation, description = 'Алевриты') => ({ bottom_elevation, description });
@@ -87,13 +87,46 @@ test('keeps physical layer intervals, absolute water and depth-based ore in the 
 
 test('scopes a PDF to its page geometry and preserves neutral ordering without single-page calibration', () => {
   const rows = [well('A'), well('B'), well('C')];
-  assert.deepEqual(buildSceneModel(rows, null, 2), { wells: [], correlations: [], diagnostics: [], needsPageGeometry: true });
+  const missing = buildSceneModel(rows, null, 2);
+  assert.equal(missing.needsPageGeometry, true);
+  assert.equal(missing.wells.length, 0);
+  assert.equal(missing.diagnostics.length, 3);
   const onPage = buildSceneModel(rows, { wells: [geom('A', 230), geom('B', 80)] }, 2);
   assert.deepEqual(onPage.wells.map(({ number, x }) => [number, x]), [['B', 0], ['A', 1]]);
+  assert.match(onPage.diagnostics[0], /C.*не показана/);
   const standalone = buildSceneModel(rows, null, 1);
   assert.deepEqual(standalone.wells.map(({ number, bottomElevation }) => [number, bottomElevation]), [
     ['A', null], ['B', null], ['C', null],
   ]);
+});
+
+test('reports a table well excluded by partial geometry on a single image', () => {
+  const model = buildSceneModel([well('A'), well('B')], { wells: [geom('A', 100)] }, 1);
+  assert.deepEqual(model.wells.map(item => item.number), ['A']);
+  assert.match(model.diagnostics[0], /B.*нет калибровки.*не показана/);
+});
+
+test('renders observed OCR boundaries without filling missing measured table values', () => {
+  const row = well('A', { layers: [layer(null), layer(80)] });
+  const original = structuredClone(row);
+  const model = buildSceneModel([row], { wells: [{ ...geom('A', 100), layers: [
+    { index: 0, source: 'ocr_boundary', estimated_elevation: 92 },
+  ] }] }, 1);
+  assert.deepEqual(model.wells[0].layers.map(item => [item.topElevation, item.bottomElevation, item.estimated]),
+    [[100, 92, true], [92, 80, true]]);
+  assert.match(model.diagnostics[0], /оценены/);
+  assert.deepEqual(row, original);
+});
+
+test('freezes both contour lines before deletion can reuse their old layer index', () => {
+  const oldGeometry = { wells: [{ ...geom('B', 200), layers: [{ index: 0, x: 200, y: 150 }] }],
+    manual_layers: { B: [{ index: 0, x: 202, y: 153 }] } };
+  const trace = { id: 't', name: 'T', roof: [{ x: 100, y: 120 }, { x: 200, y: 150, anchor: { number: 'B', index: 0 } }] };
+  const detached = detachWellAnchors(trace, 'B', oldGeometry);
+  assert.deepEqual(detached.roof[1], { x: 202, y: 153 });
+  const next = { wells: [{ ...geom('B', 200), layers: [{ index: 0, x: 200, y: 190 }] }] };
+  assert.deepEqual(resolveTrace(detached, next).roof[1], { x: 202, y: 153 });
+  assert.ok(trace.roof[1].anchor);
 });
 
 test('links matching overlapping layers in profile order without jumping over a missing well', () => {

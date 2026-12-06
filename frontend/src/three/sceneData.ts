@@ -10,6 +10,7 @@ export type SceneLayer = SceneInterval & {
   bottomDepth: number;
   thickness: number;
   lithology: string;
+  estimated?: boolean;
 };
 
 export type SceneWell = {
@@ -99,6 +100,7 @@ type WellGeometry = {
   mouth: { x: number; y: number };
   bottom: { y: number };
   m_per_px?: number;
+  layers?: readonly { index: number; source?: string; estimated_elevation?: number | null }[];
 };
 type PageGeometry = { wells: readonly WellGeometry[] };
 
@@ -202,6 +204,7 @@ export function buildSceneModel(
   const diagnostics: string[] = [];
   const wells: SceneWell[] = [];
   if (pageCount > 1 && !geometry?.wells.length) {
+    for (const row of rows) diagnostics.push(`Скважина № ${row.number}: нет геометрии текущего листа, колонка не показана в 3D.`);
     return { wells, correlations: [], diagnostics, needsPageGeometry: true };
   }
 
@@ -217,6 +220,10 @@ export function buildSceneModel(
   }
 
   const anchorByNumber = new Map(geometry?.wells.map(anchor => [anchor.number, anchor]));
+  const missingGeometry = geometry?.wells.length ? [...rowByNumber.keys()].filter(number => !anchorByNumber.has(number)) : [];
+  for (const number of missingGeometry) {
+    diagnostics.push(`Скважина № ${number}: нет калибровки устья и забоя на текущем листе, колонка не показана в 3D.`);
+  }
   // PDF wells belong to a page only when the page geometry lists them.
   const numbers = geometry?.wells.length ? [...anchorByNumber.keys()] : [...rowByNumber.keys()];
   if (geometry?.wells.length) {
@@ -252,10 +259,15 @@ export function buildSceneModel(
     }
 
     const layers: SceneLayer[] = [];
+    const boundaries = row.layers.map((layer, index) => {
+      if (layer.bottom_elevation !== null) return layer.bottom_elevation;
+      const observed = anchor?.layers?.find(point => point.index === index && point.source === 'ocr_boundary');
+      return observed?.estimated_elevation ?? null;
+    });
     let deepestRenderedElevation = mouth;
     row.layers.forEach((layer, index) => {
-      const topElevation = index === 0 ? mouth : row.layers[index - 1].bottom_elevation;
-      const bottomElevation = layer.bottom_elevation;
+      const topElevation = index === 0 ? mouth : boundaries[index - 1];
+      const bottomElevation = boundaries[index];
       if (!isFiniteNumber(topElevation) || !isFiniteNumber(bottomElevation) ||
           topElevation <= bottomElevation || topElevation > deepestRenderedElevation ||
           (bottom !== null && bottomElevation < bottom - elevationTolerance) ||
@@ -276,9 +288,13 @@ export function buildSceneModel(
         topDepth: mouth - topElevation,
         bottomDepth: mouth - bottomElevation,
         thickness: topElevation - bottomElevation,
+        ...(layer.bottom_elevation === null || (index > 0 && row.layers[index - 1].bottom_elevation === null) ? { estimated: true } : {}),
       });
       deepestRenderedElevation = bottomElevation;
     });
+    if (layers.some(layer => layer.estimated)) {
+      diagnostics.push(`Скважина № ${number}: границы без числовых отметок оценены по координатам OCR и калибровке; в таблице и Excel сохранены пропуски.`);
+    }
 
     const ore = oreInterval(row.uranium_001, mouth, bottom, () => {
       diagnostics.push(`Скважина № ${number}: некорректный интервал оруденения верхней категории по легенде.`);
@@ -290,7 +306,7 @@ export function buildSceneModel(
       waterElevation: water, layers, ore, lowOre });
   }
 
-  const correlations = geometry?.wells.length ? wells.flatMap((left, index) => {
+  const correlations = geometry?.wells.length && !missingGeometry.length ? wells.flatMap((left, index) => {
     const right = wells[index + 1];
     return right?.x === left.x + 1 ? correlateLayers(left, right) : [];
   }) : [];

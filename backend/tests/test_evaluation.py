@@ -92,15 +92,15 @@ class EvaluationTest(unittest.TestCase):
         data = export_to_bytes(table)
         output = load_workbook(data)
         try:
-            main, extra = output['Sheet1'], output[OVERFLOW_SHEET]
-            self.assertEqual(main.max_column, 43)
+            main = output['Sheet1']
+            self.assertEqual(output.sheetnames, ['Sheet1'])
+            self.assertEqual(main.max_column, 60)
             self.assertEqual(main['AM2'].value, 'Порода 18')
             self.assertEqual([main.cell(2, col).value for col in range(40, 44)], [5, 6, 8, 9])
-            self.assertIn(OVERFLOW_SHEET, main['A2'].hyperlink.location)
-            self.assertEqual(extra.max_row, 9)
-            self.assertEqual(tuple(cell.value for cell in extra[2]), ('007', 19, 81, 'Порода 19'))
-            self.assertEqual(extra['D9'].value, '=1+1')
-            self.assertEqual(extra['D9'].data_type, 's')
+            self.assertEqual((main['AR2'].value, main['AS2'].value), (81, 'Порода 19'))
+            self.assertEqual(main.cell(2, 59).value, '=1+1')
+            self.assertEqual(main.cell(2, 59).data_type, 's')
+            self.assertEqual(main.cell(2, 60).value, 26)
         finally:
             output.close()
         data.seek(0)
@@ -114,16 +114,13 @@ class EvaluationTest(unittest.TestCase):
         data = export_to_bytes(table)
         output = load_workbook(data)
         try:
-            extra, checks = output[OVERFLOW_SHEET], output['Проверка']
-            self.assertEqual(extra.max_row, 10)
-            self.assertEqual([extra.cell(row, 2).value for row in range(2, 10)], list(range(19, 27)))
-            self.assertEqual((extra['A10'].value, extra['B10'].value), ('008', 19))
-            self.assertIsNotNone(extra['D2'].comment)
-            refs = {checks.cell(row, 3).hyperlink.location: checks.cell(row, 4).value
-                    for row in range(4, checks.max_row+1)}
-            address = f"'{OVERFLOW_SHEET}'!D2"
-            self.assertIn(address, refs)
-            self.assertIn(address, refs[address])
+            main = output['Sheet1']
+            self.assertEqual(output.sheetnames, ['Sheet1'])
+            self.assertEqual(main.max_row, 3)
+            self.assertEqual((main.cell(2, 60).value, main.cell(3, 60).value), (26, 19))
+            self.assertIsNotNone(main['AS2'].comment)
+            self.assertEqual(main['AS3'].value, 'Пески')
+            self.assertIsNone(main['AU3'].comment)
         finally:
             output.close()
         data.seek(0)
@@ -138,7 +135,7 @@ class EvaluationTest(unittest.TestCase):
         output = load_workbook(export_to_bytes(table))
         try:
             sheet = output['Sheet1']
-            issues = output['Проверка']
+            self.assertEqual(output.sheetnames, ['Sheet1'])
             self.assertEqual(sheet.freeze_panes, 'D2')
             self.assertTrue(sheet['C1'].alignment.wrap_text)
             self.assertGreater(sheet.row_dimensions[1].height, 42)
@@ -147,9 +144,6 @@ class EvaluationTest(unittest.TestCase):
             warned = {cell.coordinate for row in sheet.iter_rows(min_row=2) for cell in row if cell.comment}
             self.assertEqual(warned, {'B2', 'D2', 'AQ2', 'D3', 'E3'})
             self.assertNotIn('C2:C3', {str(rule.sqref) for rule in sheet.conditional_formatting})
-            self.assertEqual({cell.value for (cell,) in issues.iter_rows(min_row=4, min_col=3, max_col=3)}, warned)
-            self.assertEqual(issues['C4'].hyperlink.location, 'Sheet1!B2')
-            self.assertIn('Sheet1!B2', issues['D4'].value)
             self.assertEqual(sheet.conditional_formatting['D2:E2'][0].formula, ['LEN(TRIM(D2&""))=0'])
             self.assertEqual(sheet.conditional_formatting['AN2:AN3'][0].formula,
                              ['AND(LEN(TRIM(AN2&""))=0,NOT(LEN(TRIM(AO2&""))=0))'])

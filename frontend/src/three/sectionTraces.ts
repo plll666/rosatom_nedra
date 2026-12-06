@@ -37,6 +37,14 @@ export function resolveTrace(trace: SectionTrace, geometry: Geometry | null): Se
   return clipped ? { ...trace, ...clipped } : trace;
 }
 
+/** Freeze the displayed contour before its table indexes can acquire new meanings. */
+export function detachWellAnchors(trace: SectionTrace, number: string, geometry: Geometry | null): SectionTrace {
+  const displayed = resolveTrace(trace, geometry);
+  const detach = (points: TracePoint[]) => points.map(point => point.anchor?.number === number
+    ? { x: point.x, y: point.y } : point);
+  return { ...displayed, roof: detach(displayed.roof), ...(displayed.base ? { base: detach(displayed.base) } : {}) };
+}
+
 // Manual trace of the yellow outline on the bundled scan near well 7351.
 export const demoTrace: SectionTrace = {
   id: 'demo-7351', name: 'Линза у скважины 7351 · по контуру листа',

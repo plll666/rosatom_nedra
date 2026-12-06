@@ -34,7 +34,8 @@ def test_projection_preserves_geometry_and_missing_lithology():
     geometry = calibrate(annotation, table)
     assert table.boreholes[0].layers[1].description == ''
     assert geometry.wells[0].bottom_depth_m == 20
-    assert geometry.manual_layers['48'][0].y == 130
+    assert geometry.wells[0].layers[0].y == 130
+    assert geometry.wells[0].layers[0].source == 'ocr_boundary'
     assert geometry.wells[0].water is None  # no invented observed water marker
     assert source == original
     assert evidence['engine_result'] == source
@@ -50,7 +51,11 @@ def test_projection_keeps_uncalibrated_rows_without_inventing_elevations():
     assert len(table.boreholes[0].layers) == 2
     assert table.boreholes[0].layers[0].bottom_elevation is None
     assert table.boreholes[0].layers[1].bottom_elevation == 80
-    assert set(annotation.wells[0].table_layers) == {1}
+    assert set(annotation.wells[0].layer_points) == {0, 1}
+    assert annotation.wells[0].table_layers == {}
+    geometry = calibrate(annotation, table)
+    assert geometry.wells[0].layers[0].estimated_elevation == 90
+    assert table.boreholes[0].layers[0].bottom_elevation is None
     assert evidence['engine_result']['wells'][0]['layers'][0]['bottom_point_px'] == [40, 130]
 
 
@@ -74,7 +79,7 @@ def test_projection_keeps_all_layers_above_template_capacity():
     assert len(table.boreholes[0].layers) == 26
     assert len(evidence['layer_proposals']['48']) == 26
     assert len(annotation.wells[0].layers) == 26
-    assert len(annotation.wells[0].table_layers) == 26
+    assert len(annotation.wells[0].layer_points) == 26
 
 
 @pytest.mark.parametrize('layer_count', [2, 26])

@@ -60,14 +60,15 @@ def project_result(result: dict, width: int, height: int) -> dict:
         # Do not present a calculated water point as an observed marker.
         anchor = dict(number=number, mouth={**point(axis[0]), 'text': str(value('collar_elevation_m'))},
                       bottom={**point(axis[-1]), 'text': str(depth)}, water=None,
-                      layers=[], table_layers={})
+                       layers=[], layer_points={}, table_layers={})
         for index, layer in enumerate(well['layers']):
             xy = layer.get('bottom_point_px')
             elevation = layer['bottom_elevation_m']['value']
-            if xy is not None and elevation is not None:
-                anchor['layers'].append({**point(xy), 'elevation': elevation,
-                                         'lithology': layer['lithology_description']['value'] or ''})
-                anchor['table_layers'][index] = {**point(xy), 'elevation': elevation}
+            if xy is not None:
+                boundary = {**point(xy), 'elevation': elevation,
+                            'lithology': layer['lithology_description']['value'] or ''}
+                anchor['layer_points'][index] = boundary
+                anchor['layers'].append(boundary)
         anchors.append(AnnotatedWell.model_validate(anchor).model_dump(mode='json'))
     return dict(table=TableData(boreholes=rows).model_dump(), width=width, height=height,
                 labels=[], well_labels={}, anchors=anchors, layer_proposals=proposals,
@@ -100,7 +101,7 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
                     row['layers'] = []
                 preview['layer_proposals'] = {}
                 for anchor in preview['anchors']:
-                    anchor['layers'], anchor['table_layers'] = [], {}
+                    anchor['layers'], anchor['layer_points'], anchor['table_layers'] = [], {}, {}
             on_well(preview)
 
     report_progress('layers')
@@ -116,7 +117,7 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
             row['layers'] = []
         evidence['layer_proposals'] = {}
         for anchor in evidence['anchors']:
-            anchor['layers'], anchor['table_layers'] = [], {}
+            anchor['layers'], anchor['layer_points'], anchor['table_layers'] = [], {}, {}
     anchors = [AnnotatedWell.model_validate(item) for item in evidence['anchors']]
     if extract_layers and anchors:
         report_progress('ore')

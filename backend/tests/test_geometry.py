@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,13 +11,56 @@ from backend.app.anchors import Label, detect_anchors, find_inverted_triangle, f
 from backend.app.evaluation.annotation import Anchor, Annotation, Point
 from backend.app.evaluation.geometry import SheetDatum, VerticalHorizons, check_geometry, check_sheet_datum, summarize_geometry
 from backend.app.export_xlsx import read_workbook
-from backend.app.geometry import WellAxis, calibrate
-from backend.app.main import WellEdit, edit_well, get_project
+from backend.app.geometry import WellAxis, calibrate, merge_annotations
+from backend.app.main import WellEdit, edit_well, get_project, project_annotation
 from backend.app.models import Borehole, Layer, ProjectState, TableData
 from backend.app.ocr_worker import find_wells, water_arrow
 
 
 class GeometryTest(unittest.TestCase):
+    def test_saved_manual_point_does_not_hide_subsequent_ocr_wells(self):
+        automatic = Annotation.model_validate(dict(page=1, width=100, height=100, wells=[
+            dict(number='B', mouth=dict(x=20, y=10), bottom=dict(x=20, y=90, text='40'))]))
+        saved = Annotation.model_validate(dict(page=1, width=100, height=100, wells=[
+            dict(number='A', table_layers={0: dict(x=12, y=40, elevation=95)})]))
+        project = ProjectState(id='abcdef123456', file_name='test.jpg', image_url='/')
+        with TemporaryDirectory() as folder, patch.object(store, 'PROJECTS_DIR', Path(folder)):
+            path = store.annotations_path(project, 1)
+            store.write_json(path, saved.model_dump_json())
+            store.write_json(path.with_name('ocr-1.json'), json.dumps(dict(
+                width=100, height=100, anchors=[well.model_dump() for well in automatic.wells])))
+            combined = project_annotation(project, 1)
+            self.assertEqual({well.number for well in combined.wells}, {'A', 'B'})
+            table = TableData(boreholes=[Borehole(number='A', mouth_elevation=100,
+                layers=[Layer(bottom_elevation=95)]), Borehole(number='B', mouth_elevation=100)])
+            geometry = calibrate(combined, table)
+            self.assertEqual([well.number for well in geometry.wells], ['B'])
+            self.assertEqual(geometry.manual_layers['A'][0].x, 12)
+
+    def test_manual_anchor_overrides_ocr_without_dropping_other_fields(self):
+        automatic = Annotation.model_validate(dict(page=1, width=100, height=100, wells=[
+            dict(number='A', mouth=dict(x=20, y=10), bottom=dict(x=20, y=90, text='40'))]))
+        saved = Annotation.model_validate(dict(page=1, width=100, height=100, wells=[
+            dict(number='A', mouth=dict(x=21, y=11), table_layers={0: dict(x=21, y=40, elevation=95)})]))
+        combined = merge_annotations(automatic, saved)
+        self.assertEqual(combined.wells[0].mouth.x, 21)
+        self.assertEqual(combined.wells[0].bottom.text, '40')
+        self.assertEqual(automatic.wells[0].mouth.x, 20)
+
+    def test_automatic_boundary_points_follow_retained_layers_after_deletion(self):
+        before = Borehole(number='A', mouth_elevation=100, layers=[Layer(), Layer()])
+        after = before.model_copy(update={'layers': [before.layers[1]]})
+        annotation = Annotation.model_validate(dict(page=1, width=100, height=100, wells=[dict(
+            number='A', mouth=dict(x=20, y=10), bottom=dict(x=20, y=90, text='40'),
+            layer_points={0: dict(x=20, y=30), 1: dict(x=20, y=60)})]))
+        project = ProjectState(id='abcdef123456', file_name='test.jpg', image_url='/', table=TableData(boreholes=[after]))
+        with TemporaryDirectory() as folder, patch.object(store, 'PROJECTS_DIR', Path(folder)), \
+                patch.object(store, 'UPLOAD_DIR', Path(folder) / 'uploads'):
+            store.save_project_with_layer_remap(project, before, after, [1], drawing=1, annotation=annotation)
+            saved = store.load_annotation(project, 1)
+            self.assertEqual(list(saved.wells[0].layer_points), [0])
+            self.assertEqual(calibrate(saved, project.table).wells[0].layers[0].y, 60)
+
     def test_neighboring_well_numbers_cannot_share_one_mouth_label(self):
         labels = [Label('101', 10, 10, 30, 30, False, .99),
                   Label('102', 35, 10, 55, 30, False, .99),

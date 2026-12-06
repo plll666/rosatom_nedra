@@ -40,7 +40,7 @@ from .evaluation.geometry import SheetDatum, check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
 from .geometry import (
     AutoTrace, HorizontalScale, HorizontalScaleInput, LithologySuggestion, PageGeometry, annotation_from_ocr,
-    build_profile_reference, calibrate,
+    build_profile_reference, calibrate, merge_annotations,
 )
 from .export_xlsx import export_to_bytes, read_workbook
 from .extraction_preview import ExtractionPreview, append_preview, clear_preview, finish_preview, load_preview
@@ -272,14 +272,13 @@ def page_image(project: ProjectInfo, page: int) -> Path:
 
 def project_annotation(project: ProjectInfo, page: int) -> Annotation | None:
     saved = store.load_annotation(project, page)
-    if saved is not None:
-        return saved
     if project.demo:
-        return Annotation.model_validate_json((SAMPLE_DIR / 'geometry-anchors.json').read_text(encoding='utf-8'))
+        automatic = Annotation.model_validate_json((SAMPLE_DIR / 'geometry-anchors.json').read_text(encoding='utf-8'))
+        return merge_annotations(automatic, saved)
     evidence = store.annotations_path(project, page).with_name(f'ocr-{page}.json')
     if not evidence.is_file():
-        return None
-    return annotation_from_ocr(json.loads(evidence.read_text(encoding='utf-8')), page)
+        return saved
+    return merge_annotations(annotation_from_ocr(json.loads(evidence.read_text(encoding='utf-8')), page), saved)
 
 
 @app.get('/api/projects/{project_id}/review')
@@ -457,7 +456,7 @@ def save_layer_point(project_id: str, payload: LayerPlacement, page: int = 1) ->
         if (len(rows) != 1 or payload.index >= len(rows[0].layers)
                 or rows[0].layers[payload.index].bottom_elevation != payload.elevation):
             raise HTTPException(409, 'Слой изменился. Обновите таблицу и укажите точку заново.')
-        annotation = project_annotation(project, page) or Annotation(page=page, width=width, height=height)
+        annotation = store.load_annotation(project, page) or Annotation(page=page, width=width, height=height)
         if (annotation.width, annotation.height) != (width, height):
             raise HTTPException(409, 'Размер чертежа изменился. Откройте лист заново.')
         well = next((item for item in annotation.wells if item.number == payload.number), None)
@@ -760,7 +759,8 @@ def edit_well(project_id: str, index: int, payload: WellEdit, page: int = 1) -> 
         try:
             if (previous and well and sources is not None and previous.number == well.number
                     and sources != list(range(len(previous.layers)))):
-                store.save_project_with_layer_remap(project, previous, well, sources, drawing=page)
+                store.save_project_with_layer_remap(project, previous, well, sources, drawing=page,
+                                                     annotation=project_annotation(project, page))
             else:
                 store.save_project(project)
         except OSError as error:

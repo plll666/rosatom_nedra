@@ -38,6 +38,7 @@ class AnnotatedWell(BaseModel):
     bottom: Anchor | None = None
     water: Anchor | None = None
     layers: list[Boundary] = Field(default_factory=list, max_length=MAX_LAYERS_PER_WELL)
+    layer_points: dict[int, Boundary] = Field(default_factory=dict, max_length=MAX_LAYERS_PER_WELL)
     table_layers: dict[int, TableLayerPoint] = Field(default_factory=dict, max_length=MAX_LAYERS_PER_WELL)
     ore: list[OreAnnotation] = Field(default_factory=list, max_length=36)
 
@@ -57,9 +58,9 @@ class Annotation(BaseModel):
             if well.number in numbers:
                 raise ValueError('Номер скважины повторяется')
             numbers.add(well.number)
-            if any(not 0 <= index < MAX_LAYERS_PER_WELL for index in well.table_layers):
+            if any(not 0 <= index < MAX_LAYERS_PER_WELL for index in (*well.table_layers, *well.layer_points)):
                 raise ValueError('Неверный номер слоя таблицы')
-            points = [well.mouth, well.bottom, well.water, *well.layers, *well.table_layers.values()]
+            points = [well.mouth, well.bottom, well.water, *well.layers, *well.layer_points.values(), *well.table_layers.values()]
             for interval in well.ore:
                 if interval.top.y > interval.bottom.y:
                     raise ValueError('Нижняя граница интервала должна быть ниже верхней')

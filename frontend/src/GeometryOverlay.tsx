@@ -4,7 +4,7 @@ import type { ProfileReferenceData } from './three/ProfileReference';
 export type Point = { x: number; y: number };
 export type FocusTarget = { point: Point; bottom?: Point };
 export type LayerPlacement = { number: string; index: number; elevation: number };
-export type LayerPosition = Point & { index: number };
+export type LayerPosition = Point & { index: number; source?: 'ocr_boundary' | 'calibrated'; estimated_elevation?: number | null };
 export type Geometry = { width: number; height: number; source: 'ocr' | 'manual'; manual_layers?: Record<string, LayerPosition[]>;
   auto_traces?: Pick<SectionTrace, 'id' | 'name' | 'roof' | 'base'>[] | null;
   profile_reference?: ProfileReferenceData | null;

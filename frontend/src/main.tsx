@@ -4,7 +4,7 @@ import { Brand, Footer, RosatomMenu } from './Brand';
 import { Legend } from './Legend';
 import { ManualHorizontalScale } from './ManualHorizontalScale';
 import { SectionImage, type OverlayLink, type TraceMode } from './SectionImage';
-import { demoTrace, isLens, projectTrace, resolveTrace, type SectionTrace } from './three/sectionTraces';
+import { demoTrace, detachWellAnchors, isLens, projectTrace, resolveTrace, type SectionTrace } from './three/sectionTraces';
 import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
 import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, type LayerCorrelation, type LayerRef,
   type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
@@ -730,12 +730,26 @@ function App() {
   function saveWell(well: Well | null, layerSources?: (number | null)[]) {
     if (!project || !editing) return;
     void run('Сохраняем таблицу…', async () => {
+      const previous = rows[editIndex];
+      const resetAnchors = previous && (!well || previous.number !== well.number ||
+        (layerSources ? layerSources.length !== previous.layers.length || layerSources.some((source, index) => source !== index)
+          : well.layers.length !== previous.layers.length));
+      const currentInterpretation = resetAnchors && traceKey ? readInterpretation(localStorage, traceKey) : undefined;
       const result = await requestProject(`/api/projects/${project.id}/wells/${editIndex}?page=${page}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ previous: rows[editIndex] ?? null, well, layer_sources: layerSources }),
       });
+      if (resetAnchors && traceKey && currentInterpretation) {
+        const current = currentInterpretation;
+        const data = { ...current, traces: current.traces.map(trace => detachWellAnchors(trace, previous.number, geometry)),
+          links: current.links.filter(link => link.a.number !== previous.number && link.b.number !== previous.number) };
+        setPageInterpretation({ key: traceKey, data });
+        try { writeInterpretation(localStorage, traceKey, data); }
+        catch { setError('Таблица сохранена, но браузер не смог сохранить снятие привязок контуров. Сохраните интерпретацию перед перезагрузкой.'); }
+        setActiveLink(undefined); setLinkDraft(undefined);
+      }
       setProject(result); setSelection(well ? editIndex : Math.max(0, editIndex - 1)); setSelectedLayerIndex(undefined);
-      setEditing(undefined); setNotice('Таблица сохранена.');
+      setEditing(undefined); setNotice(resetAnchors ? 'Таблица сохранена. Контуры оставлены на месте; привязки и решения по связям изменённой скважины сняты.' : 'Таблица сохранена.');
     });
   }
 
@@ -749,7 +763,7 @@ function App() {
       link.download = `${project.file_name.replace(/\.[^.]+$/, '')}${project.drawings.length > 1 ? `_${page}` : ''}.xlsx`;
       document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);
       setNotice(hasMissing
-        ? 'Excel выгружен. Пропуски отмечены на листах Sheet1 и «Проверка».' : 'Таблица Excel выгружена.');
+        ? 'Excel выгружен на один лист. Пропуски отмечены цветом и примечаниями.' : 'Таблица Excel выгружена на один лист.');
     });
   }
 
@@ -1015,12 +1029,6 @@ function App() {
                     editCell(index, 'number', 'номер', well.number)}
                   {(needsReview(well) || review.some(issue => issue.index === index)) &&
                     <span className="review-mark" aria-label="Есть замечания">Сверить</span>}
-                  <button type="button" className="show-well"
-                    disabled={!!placement || !!traceMode || (isThree && (imageFailed || !geometry?.wells.some(item => item.number === well.number)))}
-                    aria-label={`Показать скважину № ${well.number} на чертеже`} title="Показать на чертеже"
-                    onClick={isThree ? event => { event.stopPropagation(); locateWellOnSource(index); } : undefined}>
-                    <Icon name="fit" />
-                  </button>
                 </div>
                 </th>
                 <td>{isThree ? meters(well.mouth_elevation) : editCell(index, 'mouth', 'отметку устья', well.mouth_elevation === null ? <Missing field="отметка устья" /> : meters(well.mouth_elevation))}</td>
@@ -1081,6 +1089,8 @@ function App() {
              ? 'Готовые скважины будут появляться здесь по мере обработки.'
              : 'Запустите поиск скважин и слоёв на этом изображении или добавьте скважину вручную.'}</p>
               {canExtract && <button className="primary" disabled={!!busy || imageFailed || !!placement || !!traceMode} onClick={process}><Icon name="scan" />Распознать разрез</button>}</div>}
+          {isThree && sceneModel.wells.some(well => well.layers.some(layer => layer.estimated)) &&
+            <p className="table-warning">Границы без числовых отметок оценены по координатам OCR и калибровке. В Excel остаются пропуски.</p>}
           {isThree && geometryReady && sceneModel.diagnostics.length > 0 && <details className="three-diagnostics">
             <summary>Диагностика данных ({sceneModel.diagnostics.length})</summary>
             <ul>{sceneModel.diagnostics.map((message, index) => <li key={index}>{message}</li>)}</ul>
