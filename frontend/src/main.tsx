@@ -32,6 +32,7 @@ const number = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximu
 const meters = (value: number | null) => value === null ? '—' : number.format(value);
 const recognizing = 'Распознаём скважины и слои…';
 const hasBounds = (interval: Interval) => interval.top !== null || interval.bottom !== null;
+const maxLayersPerWell = 1000;
 const needsReview = (well: Well) => well.mouth_elevation === null || !well.layers.length
   || well.layers.some(layer => layer.bottom_elevation === null || !layer.description.trim())
   || [well.uranium_001, well.uranium_below_001].some(interval => (interval.top === null) !== (interval.bottom === null));
@@ -651,9 +652,9 @@ function Editor({ well, thresholds, initialField, isNew, otherNumbers, geometry,
       <h3>Литология</h3>
       <div className="table-tools layer-count-tools">
         <label>Количество слоёв <select name="layerCount" value={count} disabled={busy} onChange={event => changeLayerCount(Number(event.target.value))}>
-          {Array.from({ length: 19 }, (_, i) => <option key={i} value={i}>{i}</option>)}
+          {Array.from({ length: Math.max(19, count + 1) }, (_, i) => <option key={i} value={i}>{i}</option>)}
         </select></label>
-        <button type="button" disabled={count >= 18 || busy} onClick={() => changeLayerCount(count + 1)}>Добавить слой</button>
+        <button type="button" disabled={count >= maxLayersPerWell || busy} onClick={() => changeLayerCount(count + 1)}>Добавить слой</button>
       </div>
       <datalist id="lithologies">{lithologies.map(rock => <option key={rock} value={rock} />)}</datalist>
       {!count && <p className="missing-text">Добавьте слой и заполните оба поля.</p>}

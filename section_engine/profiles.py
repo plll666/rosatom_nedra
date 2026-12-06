@@ -237,26 +237,54 @@ def _propose_panel_rois(rgb):
         proposals.append({'bbox': box, 'axis_columns': len(distinct), 'segments': group,
                           'method': 'vertical_structure_groups', 'requires_review': True})
     proposals = sorted(proposals, key=lambda p: (-p['axis_columns'], -(p['bbox'][2] - p['bbox'][0])))
-    unique_proposals = []
-    for proposal in proposals:
-        duplicate = False
-        for prior in unique_proposals:
-            if any(abs(segment[0] - old[0]) < 60 and
-                   min(segment[2], old[2]) - max(segment[1], old[1]) >
-                   .25 * min(segment[2] - segment[1], old[2] - old[1])
-                   for segment in proposal['segments'] for old in prior['segments']):
-                rejected.append({'bbox': proposal['bbox'], 'axis_columns': proposal['axis_columns'],
-                                 'reason': 'duplicate_overlapping_axis_proposal'})
-                duplicate = True
-                break
-        if not duplicate:
-            unique_proposals.append(proposal)
-    proposals = unique_proposals
+    proposals, merged = _merge_overlapping_proposals(proposals)
+    rejected.extend(merged)
     if len(proposals) > MAX_PROFILE_PROPOSALS:
         for proposal in proposals[MAX_PROFILE_PROPOSALS:]:
             rejected.append({'bbox': proposal['bbox'], 'axis_columns': proposal['axis_columns'],
                              'reason': 'proposal_limit'})
     return proposals[:MAX_PROFILE_PROPOSALS], rejected
+
+
+def _merge_overlapping_proposals(proposals):
+    """Keep the full extent of shafts split across overlapping proposal groups."""
+    groups = []
+    diagnostics = []
+    for proposal in proposals:
+        combined = {**proposal, 'bbox': list(proposal['bbox']),
+                    'segments': list(proposal['segments'])}
+        remaining = list(groups)
+        groups = []
+        # A newly joined fragment may link two previously separate groups.
+        while remaining:
+            joined = False
+            for prior in remaining:
+                shared = any(abs(segment[0] - old[0]) < 60 and
+                    min(segment[2], old[2]) - max(segment[1], old[1]) >
+                    .25 * min(segment[2] - segment[1], old[2] - old[1])
+                    for segment in combined['segments'] for old in prior['segments'])
+                if not shared:
+                    continue
+                diagnostics.append({'bbox': list(combined['bbox']),
+                                    'axis_columns': combined['axis_columns'],
+                                    'reason': 'merged_overlapping_axis_proposal'})
+                a, b = combined['bbox'], prior['bbox']
+                combined['bbox'] = [min(a[0], b[0]), min(a[1], b[1]),
+                                    max(a[2], b[2]), max(a[3], b[3])]
+                combined['segments'].extend(prior['segments'])
+                remaining.remove(prior)
+                joined = True
+                break
+            if not joined:
+                groups.extend(remaining)
+                break
+        xs = []
+        for x, _top, _bottom in sorted(combined['segments']):
+            if not xs or x - xs[-1] > 60:
+                xs.append(x)
+        combined['axis_columns'] = len(xs)
+        groups.append(combined)
+    return sorted(groups, key=lambda p: (-p['axis_columns'], -(p['bbox'][2] - p['bbox'][0]))), diagnostics
 
 
 def _horizontal_rule_metrics(horizontal_mask, factor, segment):

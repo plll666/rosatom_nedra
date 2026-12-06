@@ -39,7 +39,7 @@ from .evaluation.geometry import check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
 from .geometry import LithologySuggestion, PageGeometry, annotation_from_ocr, calibrate
 from .export_xlsx import export_to_bytes, read_workbook
-from .models import Borehole, Drawing, LogEntry, ProcessResult, ProjectInfo, ProjectState, TableData
+from .models import MAX_LAYERS_PER_WELL, Borehole, Drawing, LogEntry, ProcessResult, ProjectInfo, ProjectState, TableData
 from .ore import ore_labels
 from .pipeline import ExtractionCancelled, run_with_evidence
 from .pdf_drawings import page_drawings
@@ -354,7 +354,7 @@ def get_evaluation(project_id: str, page: int = 1) -> dict:
 
 class LayerPlacement(TableLayerPoint):
     number: str = Field(min_length=1, max_length=64)
-    index: int = Field(ge=0, lt=18)
+    index: int = Field(ge=0, lt=MAX_LAYERS_PER_WELL)
 
 
 @app.put('/api/projects/{project_id}/layer-point')
@@ -572,7 +572,7 @@ def save_table(project_id: str, payload: TableUpdate, page: int = 1) -> ProjectI
 class WellEdit(BaseModel):
     previous: Borehole | None
     well: Borehole | None
-    layer_sources: list[int | None] | None = Field(default=None, max_length=18)
+    layer_sources: list[int | None] | None = Field(default=None, max_length=MAX_LAYERS_PER_WELL)
 
 
 @app.put('/api/projects/{project_id}/wells/{index}', response_model=ProjectInfo)

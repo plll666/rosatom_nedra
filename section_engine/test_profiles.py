@@ -3,10 +3,38 @@ from pathlib import Path
 from unittest.mock import patch
 import cv2
 import numpy as np
-from .profiles import _propose_profile_rois, detect_image_panels, extract_document, propose_profile_rois
+from .profiles import (_merge_overlapping_proposals, _propose_profile_rois,
+                       detect_image_panels, extract_document, propose_profile_rois)
 
 
 class ProfileTests(unittest.TestCase):
+    def test_overlapping_shaft_groups_keep_headers_and_bottoms(self):
+        # The lower fragment can rank first because it contains more table
+        # columns. Dropping the upper group loses the real well captions.
+        lower = {'bbox': [500, 900, 6000, 2900], 'axis_columns': 3,
+                 'segments': [[1000, 1200, 2500], [2200, 1300, 2600], [4200, 1400, 2800]]}
+        upper = {'bbox': [500, 80, 6000, 1700], 'axis_columns': 2,
+                 'segments': [[1000, 330, 1500], [2200, 330, 1500]]}
+        merged, diagnostics = _merge_overlapping_proposals([lower, upper])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]['bbox'], [500, 80, 6000, 2900])
+        self.assertEqual(merged[0]['axis_columns'], 3)
+        self.assertEqual(len(merged[0]['segments']), 5)
+        self.assertEqual(lower['bbox'][1], 900)  # input proposals stay unchanged
+        self.assertEqual(diagnostics[0]['reason'], 'merged_overlapping_axis_proposal')
+
+    def test_transitive_shared_shafts_merge_without_joining_stacked_profile(self):
+        proposals = [
+            {'bbox': [0, 0, 800, 600], 'axis_columns': 1, 'segments': [[300, 100, 500]]},
+            {'bbox': [0, 700, 800, 1300], 'axis_columns': 1, 'segments': [[300, 800, 1200]]},
+            {'bbox': [0, 300, 800, 1000], 'axis_columns': 1, 'segments': [[300, 350, 950]]},
+            {'bbox': [0, 1500, 800, 2100], 'axis_columns': 1, 'segments': [[300, 1600, 2000]]},
+        ]
+        merged, _ = _merge_overlapping_proposals(proposals)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(sorted(p['bbox'] for p in merged),
+                         [[0, 0, 800, 1300], [0, 1500, 800, 2100]])
+
     def test_two_stacked_profiles_stay_separate(self):
         image=np.full((1800,2000,3),255,np.uint8)
         for top,bottom in [(200,650),(1050,1550)]:

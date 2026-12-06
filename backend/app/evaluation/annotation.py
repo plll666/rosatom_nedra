@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..models import TableData
+from ..models import MAX_LAYERS_PER_WELL, TableData
 
 
 class Point(BaseModel):
@@ -37,8 +37,8 @@ class AnnotatedWell(BaseModel):
     mouth: Anchor | None = None
     bottom: Anchor | None = None
     water: Anchor | None = None
-    layers: list[Boundary] = Field(default_factory=list, max_length=18)
-    table_layers: dict[int, TableLayerPoint] = Field(default_factory=dict, max_length=18)
+    layers: list[Boundary] = Field(default_factory=list, max_length=MAX_LAYERS_PER_WELL)
+    table_layers: dict[int, TableLayerPoint] = Field(default_factory=dict, max_length=MAX_LAYERS_PER_WELL)
     ore: list[OreAnnotation] = Field(default_factory=list, max_length=36)
 
 
@@ -57,7 +57,7 @@ class Annotation(BaseModel):
             if well.number in numbers:
                 raise ValueError('Номер скважины повторяется')
             numbers.add(well.number)
-            if any(not 0 <= index < 18 for index in well.table_layers):
+            if any(not 0 <= index < MAX_LAYERS_PER_WELL for index in well.table_layers):
                 raise ValueError('Неверный номер слоя таблицы')
             points = [well.mouth, well.bottom, well.water, *well.layers, *well.table_layers.values()]
             for interval in well.ore:

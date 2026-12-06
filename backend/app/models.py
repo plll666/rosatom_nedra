@@ -6,6 +6,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 OreLegend = Literal['annex-10', 'annex-66']
+MAX_LAYERS_PER_WELL = 1000
 
 
 class UraniumInterval(BaseModel):
@@ -31,7 +32,7 @@ class Borehole(BaseModel):
     number: str = Field(min_length=1, max_length=64)
     mouth_elevation: Optional[float] = None
     water_elevation: Optional[float] = None
-    layers: list[Layer] = Field(default_factory=list, max_length=18)
+    layers: list[Layer] = Field(default_factory=list, max_length=MAX_LAYERS_PER_WELL)
     uranium_001: UraniumInterval = Field(default_factory=UraniumInterval)
     uranium_below_001: UraniumInterval = Field(default_factory=UraniumInterval)
     ore_legend: OreLegend | None = None

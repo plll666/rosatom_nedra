@@ -30,7 +30,7 @@ from .dotted_contacts import find_dotted_chains, intersect_dotted_chains
 from .dashed_contacts import find_dash_chains, intersect_dash_chains
 from .horizontal import infer_horizontal_scale,apply_local_positions,propose_ruler_windows
 from .numeric_recovery import recover_depth_records
-from .caption_axes import augment_axes_from_captions
+from .caption_axes import augment_axes_from_captions, select_header_pair
 from .contact_context import attach_boundary_paths, refine_contact_selection
 from .observed_strokes import merge_observed_strokes
 
@@ -187,33 +187,29 @@ def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='h
     for index,c in enumerate(candidates):
         x,top,bottom=c['x'],c['top'],c['bottom']
         headers=c.get('caption_records') or read_window(engine,rgb,[x-180,max(0,roi[1]-200),x+180,top+65])
-        footers=read_window(engine,rgb,[x-120,bottom-240,x+120,min(roi[3]+150,bottom+180)])
-        id_record,number=select_record(headers,'number',x,top)
-        collar_records=headers
-        if id_record:
-            id_bottom=id_record['bbox'][3]
-            collar_records=[r for r in headers if id_bottom-5 <= (r['bbox'][1]+r['bbox'][3])/2 <= id_bottom+100
-                            and abs((r['bbox'][0]+r['bbox'][2])/2-x)<160]
-        collar_record,collar=select_record(collar_records,'collar',x,top)
-        if number is None or collar is None:
+        pair=select_header_pair(headers,x,top)
+        if pair is None:
             # A grid/curve segment can start above the actual collar. Search
             # below it too, accepting only an ID followed by an elevation.
             recovery=read_window(engine,rgb,[x-180,max(0,roi[1]-200),x+180,min(bottom,top+650)])
-            pairs=[]
-            for record in recovery:
-                text=record['text'].replace(' ','')
-                if not re.fullmatch(r'\d{1,6}[A-Za-zА-Яа-я]?',text):
-                    continue
-                below=[r for r in recovery if record['bbox'][3]-5 <= (r['bbox'][1]+r['bbox'][3])/2 <= record['bbox'][3]+100
-                       and abs((r['bbox'][0]+r['bbox'][2])/2-x)<160]
-                cr,cv=select_record(below,'collar',x,record['bbox'][3])
-                if cr:
-                    penalty=abs((record['bbox'][0]+record['bbox'][2])/2-x)+.1*abs(record['bbox'][1]-top)
-                    pairs.append((penalty,record,text,cr,cv))
-            if pairs:
-                _,id_record,number,collar_record,collar=min(pairs,key=lambda p:p[0])
+            # Recovery may contain a collar below an overextended grid/curve.
+            pair=select_header_pair(recovery,x,top,max_number_y=min(bottom,top+650))
+            if pair:
                 headers=recovery
-        min_depth_y=collar_record['bbox'][3]+20 if collar_record else None
+        if pair is None:
+            diagnostics.append({**c,'headers':headers,'footers':[],'number':None,
+                                'collar':None,'depth':None,'accepted':False})
+            issues.append({'id':f'issue-candidate-{index}','severity':'warning',
+                           'code':'UNCONFIRMED_AXIS','message':'Кандидат оси без подтверждённых подписей',
+                           'target_id':'profile-1'})
+            continue
+        id_record=pair['id_record']
+        number=id_record['text'].replace(' ','')
+        collar_record=pair['collar_record']
+        collar=pair['collar']
+        # Unconfirmed table/frame axes never need repeated endpoint OCR.
+        footers=read_window(engine,rgb,[x-120,bottom-240,x+120,min(roi[3]+150,bottom+180)])
+        min_depth_y=collar_record['bbox'][3]+20
         depth_record,depth=select_record(footers,'depth',x,bottom,min_depth_y)
         if depth is None:
             extra=read_window(engine,rgb,[x-120,bottom-240,x+120,min(roi[3]+150,bottom+400)])
@@ -230,14 +226,8 @@ def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='h
                 x+100,min(roi[3]+80,bottom+350)],scale=2.)
             depth_record,depth=select_record(local,'depth',x,bottom,min_depth_y)
             footers=footers+local
-        accepted=number is not None and collar is not None
         diagnostics.append({**c,'headers':headers,'footers':footers,'number':number,
-                            'collar':collar,'depth':depth,'accepted':accepted})
-        if not accepted:
-            issues.append({'id':f'issue-candidate-{index}','severity':'warning',
-                           'code':'UNCONFIRMED_AXIS','message':'Кандидат оси без подтверждённых подписей',
-                           'target_id':'profile-1'})
-            continue
+                            'collar':collar,'depth':depth,'accepted':True})
         wid=f'well-{index+1}'
         collar_marker=find_marker(rgb,x,collar_record['bbox'],'collar')
         if collar_marker is None:

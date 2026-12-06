@@ -1,0 +1,33 @@
+{
+  "boreholes": [
+    {
+      "number": "EXAMPLE-19",
+      "mouth_elevation": 100,
+      "water_elevation": null,
+      "layers": [
+        {"bottom_elevation": 99, "description": "Порода 1"},
+        {"bottom_elevation": 98, "description": "Порода 2"},
+        {"bottom_elevation": 97, "description": "Порода 3"},
+        {"bottom_elevation": 96, "description": "Порода 4"},
+        {"bottom_elevation": 95, "description": "Порода 5"},
+        {"bottom_elevation": 94, "description": "Порода 6"},
+        {"bottom_elevation": 93, "description": "Порода 7"},
+        {"bottom_elevation": 92, "description": "Порода 8"},
+        {"bottom_elevation": 91, "description": "Порода 9"},
+        {"bottom_elevation": 90, "description": "Порода 10"},
+        {"bottom_elevation": 89, "description": "Порода 11"},
+        {"bottom_elevation": 88, "description": "Порода 12"},
+        {"bottom_elevation": 87, "description": "Порода 13"},
+        {"bottom_elevation": 86, "description": "Порода 14"},
+        {"bottom_elevation": 85, "description": "Порода 15"},
+        {"bottom_elevation": 84, "description": "Порода 16"},
+        {"bottom_elevation": 83, "description": "Порода 17"},
+        {"bottom_elevation": 82, "description": "Порода 18"},
+        {"bottom_elevation": 81, "description": "Порода 19"}
+      ],
+      "uranium_001": {"top": null, "bottom": null},
+      "uranium_below_001": {"top": null, "bottom": null},
+      "ore_legend": null
+    }
+  ]
+}

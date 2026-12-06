@@ -9,7 +9,7 @@ from PIL import Image
 from backend.app.cv_worker import project_result
 from backend.app.export_xlsx import read_workbook
 from backend.app.geometry import annotation_from_ocr, calibrate
-from backend.app.models import TableData
+from backend.app.models import MAX_LAYERS_PER_WELL, TableData
 
 
 def field(value, *, point=None):
@@ -40,10 +40,24 @@ def test_projection_preserves_geometry_and_missing_lithology():
     assert evidence['engine_result'] == source
 
 
+def test_projection_keeps_uncalibrated_rows_without_inventing_elevations():
+    source = result()
+    source['wells'][0]['layers'][0]['bottom_elevation_m'] = field(None)
+    source['wells'][0]['layers'][1]['top_elevation_m'] = field(None)
+    evidence = project_result(source, 300, 300)
+    table = TableData.model_validate(evidence['table'])
+    annotation = annotation_from_ocr(evidence, 1)
+    assert len(table.boreholes[0].layers) == 2
+    assert table.boreholes[0].layers[0].bottom_elevation is None
+    assert table.boreholes[0].layers[1].bottom_elevation == 80
+    assert set(annotation.wells[0].table_layers) == {1}
+    assert evidence['engine_result']['wells'][0]['layers'][0]['bottom_point_px'] == [40, 130]
+
+
 def test_projection_refuses_truncation_and_duplicate_numbers():
     source = result()
-    source['wells'][0]['layers'] *= 10
-    with pytest.raises(ValueError, match='18'):
+    source['wells'][0]['layers'] *= MAX_LAYERS_PER_WELL
+    with pytest.raises(ValueError, match=str(MAX_LAYERS_PER_WELL)):
         project_result(source, 300, 300)
     source = result()
     source['wells'] *= 2
@@ -51,7 +65,20 @@ def test_projection_refuses_truncation_and_duplicate_numbers():
         project_result(source, 300, 300)
 
 
-def test_upload_job_review_geometry_and_excel(tmp_path, monkeypatch):
+def test_projection_keeps_all_layers_above_template_capacity():
+    source = result()
+    source['wells'][0]['layers'] *= 13
+    evidence = project_result(source, 300, 300)
+    table = TableData.model_validate(evidence['table'])
+    annotation = annotation_from_ocr(evidence, 1)
+    assert len(table.boreholes[0].layers) == 26
+    assert len(evidence['layer_proposals']['48']) == 26
+    assert len(annotation.wells[0].layers) == 26
+    assert len(annotation.wells[0].table_layers) == 26
+
+
+@pytest.mark.parametrize('layer_count', [2, 26])
+def test_upload_job_review_geometry_and_excel(tmp_path, monkeypatch, layer_count):
     from fastapi.testclient import TestClient
     from backend.app import main, store
     from backend.app.models import LogEntry
@@ -64,7 +91,9 @@ def test_upload_job_review_geometry_and_excel(tmp_path, monkeypatch):
 
     def extract(image, **kwargs):
         options.update(kwargs)
-        evidence = project_result(result(), 300, 300)
+        source = result()
+        source['wells'][0]['layers'] *= layer_count // 2
+        evidence = project_result(source, 300, 300)
         return TableData.model_validate(evidence['table']), [LogEntry(time='12:00', text='CV')], evidence
 
     monkeypatch.setattr(main, 'run_with_evidence', extract)
@@ -96,6 +125,20 @@ def test_upload_job_review_geometry_and_excel(tmp_path, monkeypatch):
         assert table.boreholes[0].number == '48'
         assert table.boreholes[0].layers[0].description == 'Базальты'
         assert table.boreholes[0].layers[1].bottom_elevation == 80
+        assert len(table.boreholes[0].layers) == layer_count
+        if layer_count > 18:
+            response = client.put(endpoint + '/layer-point', json={
+                'number': '48', 'index': 25, 'x': 40, 'y': 230, 'elevation': 80})
+            assert response.status_code == 200, response.text
+            well = table.boreholes[0].model_dump()
+            edited = deepcopy(well)
+            for layer in edited['layers']:
+                if not layer['description']:
+                    layer['description'] = 'Глины'
+            response = client.put(endpoint + '/wells/0', json={
+                'previous': well, 'well': edited, 'layer_sources': list(range(layer_count))})
+            assert response.status_code == 200, response.text
+            assert len(response.json()['table']['boreholes'][0]['layers']) == layer_count
         assert client.post(endpoint + '/extract?lithology_legend=invalid').status_code == 422
 
 

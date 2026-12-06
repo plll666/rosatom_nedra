@@ -12,10 +12,12 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 
-from .models import Borehole, Layer, OreLegend, TableData, UraniumInterval
+from .models import MAX_LAYERS_PER_WELL, Borehole, Layer, OreLegend, TableData, UraniumInterval
 from .ore import ore_labels
 
 MAX_LAYER_PAIRS = 18  # как в примере: столбцы D–AM
+OVERFLOW_SHEET = 'Слои 19+'
+OVERFLOW_HEADERS = ('Номер скважины', 'Номер слоя', 'Абсолютная отметка подошвы слоя', 'Описание слоя')
 
 HEADER_FILLS = tuple(PatternFill("solid", fgColor=color) for color in ("233E48", "315860", "3C636B", "544A61"))
 HEADER_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
@@ -58,12 +60,14 @@ def add_check_sheet(workbook: Workbook, issues: list[tuple[str, str, str]]) -> N
     sheet.sheet_properties.tabColor = '617976'
     sheet.merge_cells('A1:D1')
     title = sheet['A1']
-    title.value = 'Заполните выделенные ячейки на листе Sheet1 по исходному разрезу.'
+    title.value = ('Заполните выделенные ячейки на листах данных по исходному разрезу.'
+                   if OVERFLOW_SHEET in workbook else
+                   'Заполните выделенные ячейки на листе Sheet1 по исходному разрезу.')
     title.alignment = LEFT
     title.font = CELL_FONT
     sheet.row_dimensions[1].height = 30
     sheet.merge_cells('A2:D2')
-    sheet['A2'] = ('Ниже — пропуски на момент выгрузки. Если стереть значение в Sheet1, '
+    sheet['A2'] = ('Ниже — пропуски на момент выгрузки. Если стереть значение, '
                    'проверьте подсветку на самом листе.')
     sheet['A2'].alignment = LEFT
     sheet['A2'].font = CELL_FONT
@@ -87,9 +91,10 @@ def add_check_sheet(workbook: Workbook, issues: list[tuple[str, str, str]]) -> N
         for col, value in enumerate((number, field, address), start=1):
             cell = sheet.cell(row, col, value)
             cell.data_type = 's'
-        sheet.cell(row, 4, f'=IF({blank_formula(f"Sheet1!{address}")},"Заполните","Заполнено")')
+        reference = address if '!' in address else f'Sheet1!{address}'
+        sheet.cell(row, 4, f'=IF({blank_formula(reference)},"Заполните","Заполнено")')
         link = sheet.cell(row, 3)
-        link.hyperlink = Hyperlink(ref=link.coordinate, location=f'Sheet1!{address}', display=address)
+        link.hyperlink = Hyperlink(ref=link.coordinate, location=reference, display=address)
         for cell in sheet[row]:
             cell.alignment = LEFT
             cell.fill = ROW_FILLS[row % 2]
@@ -104,17 +109,73 @@ def add_check_sheet(workbook: Workbook, issues: list[tuple[str, str, str]]) -> N
 def read_workbook(source) -> TableData:
     workbook = load_workbook(source, read_only=True, data_only=True)
     try:
+        extra_rows = []
+        if OVERFLOW_SHEET in workbook:
+            sheet = workbook[OVERFLOW_SHEET]
+            if next(sheet.iter_rows(max_row=1, max_col=4, values_only=True)) != OVERFLOW_HEADERS:
+                raise ValueError(f'Неизвестный формат листа «{OVERFLOW_SHEET}».')
+            extra_rows = [row for row in sheet.iter_rows(min_row=2, max_col=4, values_only=True)
+                          if any(value is not None for value in row)]
+        extended = {str(row[0]) for row in extra_rows}
         rows = workbook["Sheet1"].iter_rows(min_row=2, max_col=43, values_only=True)
-        return TableData(boreholes=[
+        table = TableData(boreholes=[
             Borehole(number=str(row[0]), mouth_elevation=row[1], water_elevation=row[2],
                      layers=[Layer(bottom_elevation=row[i], description=row[i + 1] or "")
-                             for i in range(3, 39, 2) if row[i] is not None or row[i + 1]],
+                             for i in range(3, 39, 2) if row[i] is not None or row[i + 1]
+                             or str(row[0]) in extended],
                      uranium_001=UraniumInterval(top=row[39], bottom=row[40]),
                      uranium_below_001=UraniumInterval(top=row[41], bottom=row[42]))
             for row in rows if row[0] is not None
         ])
+        wells = {well.number: well for well in table.boreholes}
+        for number, index, bottom, description in extra_rows:
+            well = wells.get(str(number))
+            if (well is None or not isinstance(index, int) or isinstance(index, bool)
+                    or index != len(well.layers) + 1 or index > MAX_LAYERS_PER_WELL):
+                raise ValueError(f'Неверный порядок слоёв на листе «{OVERFLOW_SHEET}».')
+            well.layers.append(Layer(bottom_elevation=bottom, description=description or ''))
+        return table
     finally:
         workbook.close()
+
+
+def add_layer_overflow_sheet(workbook: Workbook, table: TableData, issues: list[tuple[str, str, str]]) -> None:
+    extended = [(row, well) for row, well in enumerate(table.boreholes, 2)
+                if len(well.layers) > MAX_LAYER_PAIRS]
+    if not extended:
+        return
+    sheet = workbook.create_sheet(OVERFLOW_SHEET)
+    sheet.sheet_view.showGridLines = False
+    sheet.freeze_panes = 'C2'
+    for column, title, width in zip('ABCD', OVERFLOW_HEADERS, (19, 14, 24, 60)):
+        cell = sheet[f'{column}1']
+        cell.value, cell.font, cell.fill, cell.alignment = title, HEADER_FONT, HEADER_FILLS[1], CENTER
+        sheet.column_dimensions[column].width = width
+    sheet.row_dimensions[1].height = 42
+    for source_row, well in extended:
+        first_row = sheet.max_row + 1
+        number = workbook['Sheet1'].cell(source_row, 1)
+        number.comment = Comment(f'Всего слоёв: {len(well.layers)}. Слои после 18-го находятся '
+                                 f'на листе «{OVERFLOW_SHEET}».', 'Росатом Недра')
+        number.hyperlink = Hyperlink(ref=number.coordinate, location=f"'{OVERFLOW_SHEET}'!A{first_row}")
+        for index, layer in enumerate(well.layers[MAX_LAYER_PAIRS:], MAX_LAYER_PAIRS + 1):
+            row = sheet.max_row + 1
+            for col, value in enumerate((well.number, index, layer.bottom_elevation, layer.description), 1):
+                cell = sheet.cell(row, col, value)
+                if isinstance(value, str):
+                    cell.data_type = 's'
+                elif isinstance(value, float):
+                    cell.number_format = '0.00'
+                cell.font, cell.fill, cell.border = CELL_FONT, ROW_FILLS[row % 2], BORDER
+                cell.alignment = LEFT if col in (1, 4) else CENTER
+                if (col == 3 and value is None) or (col == 4 and not value.strip()):
+                    field = f'{"Абсолютная отметка подошвы" if col == 3 else "Описание"} слоя {index}'
+                    cell.comment = Comment(f'Заполните значение по исходному разрезу: {field}.', 'Росатом Недра')
+                    issues.append((well.number, field, f"'{OVERFLOW_SHEET}'!{cell.coordinate}"))
+            sheet.row_dimensions[row].height = min(409, max(25, 15 * wrapped_lines(layer.description, 55) + 8))
+    sheet.auto_filter.ref = sheet.dimensions
+    for col in ('C', 'D'):
+        highlight_missing(sheet, col, 2, sheet.max_row)
 
 
 def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> Workbook:
@@ -235,6 +296,7 @@ def build_workbook(table: TableData, *, ore_legend: OreLegend | None = None) -> 
     ws.sheet_properties.tabColor = "315860"
     ws.row_dimensions[1].height = 15 * header_lines + 12
 
+    add_layer_overflow_sheet(wb, table, issues)
     add_check_sheet(wb, issues)
     return wb
 

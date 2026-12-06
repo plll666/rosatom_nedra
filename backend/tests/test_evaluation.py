@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from backend.app.evaluation.annotation import Annotation
 from backend.app.evaluation.metrics import compare_boundaries, edit_counts, evaluate
-from backend.app.export_xlsx import export_to_bytes, read_workbook
+from backend.app.export_xlsx import OVERFLOW_SHEET, export_to_bytes, read_workbook
 from backend.app.models import Borehole, Layer, TableData, UraniumInterval
 from backend.app.scripts.evaluate_headings import check_water_marks
 
@@ -82,6 +82,52 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual((sheet['AP2'].value, sheet['AQ2'].value), (2, 3))
         finally:
             output.close()
+
+    def test_large_well_round_trip_preserves_all_layers_and_ore_columns(self):
+        table = TableData(boreholes=[Borehole(number='007', mouth_elevation=100,
+            layers=[Layer(bottom_elevation=99-i, description='=1+1' if i == 25 else f'Порода {i+1}')
+                    for i in range(26)],
+            uranium_001=UraniumInterval(top=5, bottom=6),
+            uranium_below_001=UraniumInterval(top=8, bottom=9))])
+        data = export_to_bytes(table)
+        output = load_workbook(data)
+        try:
+            main, extra = output['Sheet1'], output[OVERFLOW_SHEET]
+            self.assertEqual(main.max_column, 43)
+            self.assertEqual(main['AM2'].value, 'Порода 18')
+            self.assertEqual([main.cell(2, col).value for col in range(40, 44)], [5, 6, 8, 9])
+            self.assertIn(OVERFLOW_SHEET, main['A2'].hyperlink.location)
+            self.assertEqual(extra.max_row, 9)
+            self.assertEqual(tuple(cell.value for cell in extra[2]), ('007', 19, 81, 'Порода 19'))
+            self.assertEqual(extra['D9'].value, '=1+1')
+            self.assertEqual(extra['D9'].data_type, 's')
+        finally:
+            output.close()
+        data.seek(0)
+        self.assertEqual(read_workbook(data), table)
+
+    def test_overflow_round_trip_keeps_missing_layers_for_multiple_wells(self):
+        table = TableData(boreholes=[
+            Borehole(number='007', mouth_elevation=100, layers=[Layer() for _ in range(26)]),
+            Borehole(number='008', mouth_elevation=101, layers=[Layer(description='Пески') for _ in range(19)]),
+        ])
+        data = export_to_bytes(table)
+        output = load_workbook(data)
+        try:
+            extra, checks = output[OVERFLOW_SHEET], output['Проверка']
+            self.assertEqual(extra.max_row, 10)
+            self.assertEqual([extra.cell(row, 2).value for row in range(2, 10)], list(range(19, 27)))
+            self.assertEqual((extra['A10'].value, extra['B10'].value), ('008', 19))
+            self.assertIsNotNone(extra['D2'].comment)
+            refs = {checks.cell(row, 3).hyperlink.location: checks.cell(row, 4).value
+                    for row in range(4, checks.max_row+1)}
+            address = f"'{OVERFLOW_SHEET}'!D2"
+            self.assertIn(address, refs)
+            self.assertIn(address, refs[address])
+        finally:
+            output.close()
+        data.seek(0)
+        self.assertEqual(read_workbook(data), table)
 
     def test_export_flags_missing_values_and_keeps_unused_pairs_optional(self):
         table = TableData(boreholes=[

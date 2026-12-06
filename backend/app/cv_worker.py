@@ -19,7 +19,7 @@ from rapidocr_onnxruntime import RapidOCR
 from section_engine.lithology import load_catalog
 from section_engine.profiles import extract_document
 from .evaluation.annotation import AnnotatedWell
-from .models import Borehole, Layer, TableData
+from .models import MAX_LAYERS_PER_WELL, Borehole, Layer, TableData
 from .ocr_worker import read_labels, report_progress
 from .ore import extract_ore
 
@@ -35,8 +35,8 @@ def project_result(result: dict, width: int, height: int) -> dict:
         if number in numbers:
             raise ValueError(f'Номер {number} повторяется в разных профилях. Загружайте профили отдельно.')
         numbers.add(number)
-        if len(well['layers']) > 18:
-            raise ValueError(f'Скважина {number}: больше 18 слоёв. Формат таблицы допускает 18; данные не обрезаны.')
+        if len(well['layers']) > MAX_LAYERS_PER_WELL:
+            raise ValueError(f'Скважина {number}: больше {MAX_LAYERS_PER_WELL} слоёв; данные не обрезаны.')
         value = lambda key: well[key]['value']
         rows.append(Borehole(number=number, mouth_elevation=value('collar_elevation_m'),
             water_elevation=value('water_elevation_m'), layers=[Layer(

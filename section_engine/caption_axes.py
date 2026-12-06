@@ -22,6 +22,18 @@ def pair_header_records(records):
     return pairs
 
 
+def select_header_pair(records, axis_x, endpoint, *, max_number_y=None):
+    """Confirm a spatial pair instead of combining unrelated numeric columns."""
+    limit = endpoint + 25 if max_number_y is None else max_number_y
+    pairs = [pair for pair in pair_header_records(records)
+             if abs(pair['x'] - axis_x) < 160
+             and (pair['id_record']['bbox'][1] + pair['id_record']['bbox'][3]) / 2 <= limit]
+    if not pairs:
+        return None
+    return min(pairs, key=lambda pair: abs(pair['x'] - axis_x) + .3 * abs(
+        (pair['id_record']['bbox'][1] + pair['id_record']['bbox'][3]) / 2 - endpoint))
+
+
 def augment_axes_from_captions(rgb,roi,engine,candidates):
     from .pipeline import read_window,find_axes
     x0,y0,x1,y1=roi
