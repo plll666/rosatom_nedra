@@ -83,6 +83,16 @@ class ProfileReference(BaseModel):
     wells: list[ProfileWell] = Field(default_factory=list)
 
 
+class AutoTrace(BaseModel):
+    """Предложение для проверки. Кровля и подошва идут слева направо и имеют общие концы."""
+
+    id: str = Field(description='Стабильный идентификатор того же положения границ на растре')
+    status: Literal['proposed'] = 'proposed'
+    name: Literal['предложено по контуру'] = 'предложено по контуру'
+    roof: list[Point] = Field(min_length=3, max_length=33, description='Кровля в пикселях исходного растра')
+    base: list[Point] = Field(min_length=3, max_length=33, description='Подошва в пикселях исходного растра')
+
+
 class PageGeometry(BaseModel):
     page: int
     width: int
@@ -92,6 +102,9 @@ class PageGeometry(BaseModel):
     lithology_suggestions: dict[str, list[LithologySuggestion]] = Field(default_factory=dict)
     source: Literal['ocr', 'manual'] = 'manual'
     profile_reference: ProfileReference | None = None
+    auto_traces: list[AutoTrace] | None = Field(
+        default=None, description='Предложения из OCR evidence. Null — результат недоступен, [] — кандидатов нет.',
+    )
 
 
 def annotation_from_ocr(evidence: dict, page: int) -> Annotation | None:

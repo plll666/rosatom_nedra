@@ -38,8 +38,8 @@ from .evaluation.annotation import AnnotatedWell, Annotation, TableLayerPoint
 from .evaluation.geometry import SheetDatum, check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
 from .geometry import (
-    HorizontalScale, HorizontalScaleInput, LithologySuggestion, PageGeometry, annotation_from_ocr, build_profile_reference,
-    calibrate,
+    AutoTrace, HorizontalScale, HorizontalScaleInput, LithologySuggestion, PageGeometry, annotation_from_ocr,
+    build_profile_reference, calibrate,
 )
 from .export_xlsx import export_to_bytes, read_workbook
 from .models import Borehole, LogEntry, OreLegend, ProcessResult, ProjectInfo, TableData
@@ -331,6 +331,10 @@ def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
     evidence_path = path.with_name(f'ocr-{page}.json')
     if evidence_path.is_file():
         evidence = json.loads(evidence_path.read_text(encoding='utf-8'))
+        if (evidence.get('width'), evidence.get('height')) == (annotation.width, annotation.height):
+            traces = evidence.get('auto_traces')
+            if traces is not None:
+                geometry.auto_traces = [AutoTrace.model_validate(trace) for trace in traces]
         for row in project.table.boreholes:
             proposals = evidence.get('layer_proposals', {}).get(row.number, [])
             rankings = {(item.get('top_elevation'), item['elevation']): item
