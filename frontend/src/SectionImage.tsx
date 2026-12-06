@@ -252,28 +252,40 @@ export function SectionImage({ src, page, projectId, zoom, failed, onSaved, geom
               x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={activeLink === id ? '#034b8c' : confirmed ? '#00766d' : '#38656a'}
               strokeWidth={activeLink === id ? 4 : 2} strokeDasharray={confirmed ? undefined : '5 4'} vectorEffect="non-scaling-stroke"
               className={!traceMode && !placement && overlayOpacity ? 'section-overlay-hit' : undefined} onClick={() => onLinkSelect(id)} />)}
-            {traces.filter(trace => trace.id !== traceEdit?.id).map(trace => <g key={trace.id} stroke={activeTrace === trace.id ? '#034b8c' : '#9a6020'}>
-              {trace.base && <polygon points={coordinates([...trace.roof, ...trace.base.slice().reverse()])} fill={activeTrace === trace.id ? '#59acd8' : '#e7ac48'}
-                fillOpacity=".35" stroke="none" className={!traceMode && !placement && overlayOpacity ? 'section-overlay-fill' : undefined} onClick={() => onTraceSelect(trace)} />}
+            {traces.filter(trace => trace.id !== traceEdit?.id).map(trace => <g key={trace.id}
+              className={trace.imageProposal ? 'image-proposal-outline' : undefined}
+              stroke={activeTrace === trace.id ? '#034b8c' : trace.imageProposal ? '#712799' : '#9a6020'}>
+              <title>{trace.imageProposal ? `Предложение по изображению · ${trace.name}` : trace.name}</title>
+              {trace.base && <polygon points={coordinates([...trace.roof, ...trace.base.slice().reverse()])}
+                fill={activeTrace === trace.id ? '#59acd8' : trace.imageProposal ? '#b874d3' : '#e7ac48'}
+                fillOpacity={trace.imageProposal ? .22 : .35} stroke="none"
+                className={!traceMode && !placement && overlayOpacity ? 'section-overlay-fill' : undefined} onClick={() => onTraceSelect(trace)} />}
               {[trace.roof, trace.base].filter(line => line != null).map((line, index) =>
-                <polyline key={index} points={coordinates(line)} fill="none" strokeWidth={activeTrace === trace.id ? 3 : 1.5} vectorEffect="non-scaling-stroke"
+                <polyline key={index} points={coordinates(line)} fill="none" strokeWidth={activeTrace === trace.id ? 3 : 1.5}
+                  strokeDasharray={trace.imageProposal ? '5 3' : undefined} vectorEffect="non-scaling-stroke"
                   className={!traceMode && !placement && overlayOpacity ? 'section-overlay-hit' : undefined} onClick={() => onTraceSelect(trace)} />)}
             </g>)}
           </g>
           <polyline points={coordinates(roof)} fill="none" stroke="#0c575b" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           {(drawingBase || (traceEdit && base.length > 0)) && <polyline points={coordinates(traceMode === 'lens' ? [roof[0], ...base, roof[roof.length - 1]] : base)}
             fill="none" stroke="#bd6517" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
-          {(['roof', 'base'] as const).flatMap(line => (line === 'roof' ? roof : base).map((point, index) => <circle
-            key={`${line}:${index}`} cx={point.x} cy={point.y} r={size.width / ((traceEdit ? 125 : 330) * zoom)}
-            fill={vertex?.line === line && vertex.index === index ? '#59acd8' : point.anchor ? '#abdec1' : '#fff'}
-            stroke="#0c575b" vectorEffect="non-scaling-stroke" className={traceEdit ? 'trace-vertex' : undefined}
-            onPointerDown={event => {
-              if (!traceEdit || event.button !== 0) return;
-              moving.current = { line, index }; setVertex({ line, index });
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={event => { if (moving.current) moveVertex(moving.current, imagePoint(event)); }}
-            onLostPointerCapture={() => { moving.current = undefined; }} />))}
+          {(['roof', 'base'] as const).flatMap(line => (line === 'roof' ? roof : base).map((point, index, points) => {
+            const radius = size.width / ((traceEdit ? 125 : 330) * zoom);
+            // Dense contours need separate targets for adjacent vertices.
+            const spacing = Math.min(point.x - (points[index - 1]?.x ?? -Infinity),
+              (points[index + 1]?.x ?? Infinity) - point.x);
+            return <circle key={`${line}:${index}`} cx={point.x} cy={point.y}
+              r={traceEdit ? Math.min(radius, spacing * .45) : radius}
+              fill={vertex?.line === line && vertex.index === index ? '#59acd8' : point.anchor ? '#abdec1' : '#fff'}
+              stroke="#0c575b" vectorEffect="non-scaling-stroke" className={traceEdit ? 'trace-vertex' : undefined}
+              onPointerDown={event => {
+                if (!traceEdit || event.button !== 0) return;
+                moving.current = { line, index }; setVertex({ line, index });
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={event => { if (moving.current) moveVertex(moving.current, imagePoint(event)); }}
+              onLostPointerCapture={() => { moving.current = undefined; }} />;
+          }))}
         </svg>}
         {!!size.width && highlighted && <FocusOutline key={highlighted.tick} target={highlighted} {...size} zoom={zoom} />}
       </div>

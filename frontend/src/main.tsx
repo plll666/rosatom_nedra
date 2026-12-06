@@ -10,10 +10,11 @@ import { buildSceneModel, interpretCorrelations, layerRef, linkKey, updateLink, 
   type LinkDecision, type SceneGroup, type SceneSelection } from './three/sceneData';
 import { LensSelection } from './three/LensSelection';
 import { ProfileReference } from './three/ProfileReference';
+import { ReviewGaps } from './three/ReviewGaps';
 import { LayerEvidence } from './three/LayerEvidence';
 import { HydroOreDetails, isHydroOreReview } from './three/HydroOreDetails';
 import { InterpretationTransferControls } from './three/InterpretationTransferControls';
-import { mergeInterpretation, readInterpretation, writeInterpretation, type TransferFile } from './three/interpretationTransfer';
+import { mergeInterpretation, readInterpretation, writeInterpretation, type Interpretation, type TransferFile } from './three/interpretationTransfer';
 import { LinkPanel, ThreeFilters, ThreeLithologyLegend, ThreeSelection } from './three/ThreeDetails';
 import './style.css';
 
@@ -33,7 +34,7 @@ type View = 'source' | 'three' | 'compare';
 type Extraction = { id: string; page: number; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   stage: string; started_at: string; logs: { text: string }[]; error: string | null;
   passes: { source: string; labels: number; seconds: number }[] };
-type ReviewIssue = { index: number; field: string; message: string };
+type ReviewIssue = { index: number; number?: string; field: string; message: string };
 const extractionStages: Record<string, string> = { queued: 'Ожидаем очередь…', raster: 'Готовим страницу…',
   labels: 'Читаем номера и числовые подписи…', anchors: 'Сверяем устья, воду и забои…',
   layers: 'Ищем границы слоёв и сопоставляем штриховку…', ore: 'Сверяем интервалы оруднения…', cancelling: 'Отменяем распознавание…' };
@@ -96,8 +97,9 @@ function App() {
   const [traceMode, setTraceMode] = useState<TraceMode>();
   const [traceEdit, setTraceEdit] = useState<SectionTrace>();
   const [activeTrace, setActiveTrace] = useState<string>();
-  const [savedTraces, setSavedTraces] = useState<SectionTrace[]>([]);
-  const [linkDecisions, setLinkDecisions] = useState<LinkDecision[]>([]);
+  const [pageInterpretation, setPageInterpretation] = useState<{
+    key: string; data: ReturnType<typeof readInterpretation>;
+  }>();
   const [linkDraft, setLinkDraft] = useState<{ first?: LayerRef; replace?: LayerCorrelation }>();
   const [activeLink, setActiveLink] = useState<string>();
   const [linkMessage, setLinkMessage] = useState('');
@@ -130,15 +132,23 @@ function App() {
   const generalSelectedReview = selectedReview.filter(issue => !isHydroOreReview(issue));
   const isThree = view !== 'source';
   const comparing = view === 'compare';
-  const baseModel = useMemo(() => buildSceneModel(project?.table.boreholes ?? [], geometry, project?.page_count ?? 1), [project, geometry]);
-  const sceneModel = useMemo(() => ({ ...baseModel, correlations: interpretCorrelations(baseModel, linkDecisions) }),
-    [baseModel, linkDecisions]);
   const traceKey = project && `nedra:section-traces:v1:${project.demo ? 'demo' : project.id}:${page}`;
+  const localInterpretation = pageInterpretation?.key === traceKey ? pageInterpretation?.data : undefined;
+  const linkDecisions = localInterpretation?.links;
+  const baseModel = useMemo(() => buildSceneModel(project?.table.boreholes ?? [], geometry, project?.page_count ?? 1), [project, geometry]);
+  const sceneModel = useMemo(() => ({ ...baseModel, correlations: interpretCorrelations(baseModel, linkDecisions ?? []) }),
+    [baseModel, linkDecisions]);
+  const automaticTraces = geometry?.auto_traces;
   const traces = useMemo(() => {
+    const savedTraces = localInterpretation?.traces ?? [];
+    const savedIds = new Set(savedTraces.map(trace => trace.id));
     const items = project?.demo && page === 1 && !savedTraces.some(item => item.id === demoTrace.id) ?
       [demoTrace, ...savedTraces] : savedTraces;
-    return items.map(trace => resolveTrace(trace, geometry));
-  }, [project?.demo, page, savedTraces, geometry]);
+    const proposals = (automaticTraces ?? []).filter(trace => !savedIds.has(trace.id) &&
+      !localInterpretation?.hiddenProposals?.includes(trace.id));
+    return [...proposals.map(trace => ({ ...trace, imageProposal: true as const })), ...items]
+      .map(trace => resolveTrace(trace, geometry));
+  }, [project?.demo, page, localInterpretation, automaticTraces, geometry]);
   const projectedTraces = useMemo(() => traces.flatMap(trace => {
     const projected = projectTrace(trace, geometry, sceneModel.wells);
     return projected ? [projected] : [];
@@ -154,6 +164,8 @@ function App() {
     selectedSceneWell?.layers.find(layer => layer.index === selectedLayerIndex) : undefined;
   const imageUrl = page === 1 ? project?.image_url : `/api/projects/${project?.id}/pages/${page}`;
   const selectedTrace = traces.find(trace => trace.id === activeTrace);
+  const hiddenProposals = automaticTraces?.filter(trace => localInterpretation?.hiddenProposals?.includes(trace.id) &&
+    !localInterpretation.traces.some(item => item.id === trace.id));
   const lenses = traces.filter(isLens);
   const otherTraces = traces.filter(trace => !isLens(trace));
   const selectedLens = lenses.find(trace => trace.id === activeTrace);
@@ -170,12 +182,9 @@ function App() {
     setLinkMessage('');
     function loadPageInterpretation() {
       try {
-        const data = traceKey && readInterpretation(localStorage, traceKey);
-        setSavedTraces(data ? data.traces : []);
-        setLinkDecisions(data ? data.links : []);
+        setPageInterpretation(traceKey ? { key: traceKey, data: readInterpretation(localStorage, traceKey) } : undefined);
       } catch {
-        setSavedTraces([]);
-        setLinkDecisions([]);
+        setPageInterpretation(undefined);
       }
     }
     loadPageInterpretation();
@@ -211,19 +220,38 @@ function App() {
     try {
       const current = readInterpretation(localStorage, traceKey);
       const next = [...current.traces.filter(item => item.id !== trace.id), trace];
-      writeInterpretation(localStorage, traceKey, { ...current, traces: next });
-      setSavedTraces(next);
-      setLinkDecisions(current.links);
+      storeInterpretation(traceKey, { ...current, traces: next });
     } catch { throw new Error('В этом браузере не удалось сохранить разметку.'); }
     setActiveTrace(trace.id);
     if (!comparing) chooseView('three', true);
   }
 
+  function storeInterpretation(key: string, data: ReturnType<typeof readInterpretation>) {
+    writeInterpretation(localStorage, key, data);
+    setPageInterpretation({ key, data });
+  }
+
+  function setProposalHidden(ids: string[], hidden: boolean) {
+    if (!traceKey) return;
+    try {
+      const current = readInterpretation(localStorage, traceKey);
+      const next = new Set(current.hiddenProposals);
+      for (const id of ids) {
+        if (hidden) next.add(id); else next.delete(id);
+      }
+      storeInterpretation(traceKey, { ...current, hiddenProposals: [...next] });
+      if (hidden && activeTrace && ids.includes(activeTrace)) {
+        setActiveTrace(undefined);
+        setHighlighted(undefined);
+      }
+    } catch { setError('Браузер не смог сохранить видимость предложения.'); }
+  }
+
   function locateTrace(trace: SectionTrace, destination?: 'compare' | 'source') {
     if (traceControlsDisabled || imageFailed) return;
     const lens = isLens(trace);
-    const nextView = destination ?? (comparing || (isThree && lens) ? 'compare' : 'source');
-    if (lens && nextView === 'compare') {
+    const nextView = destination ?? (comparing || (isThree && (lens || trace.imageProposal)) ? 'compare' : 'source');
+    if ((lens || trace.imageProposal) && nextView === 'compare') {
       if (!visibleGroups.has('traces')) toggleGroup('traces', true);
       if (overlayOpacity === 0) setOverlayOpacity(.75);
     }
@@ -242,18 +270,16 @@ function App() {
     try {
       const current = readInterpretation(localStorage, traceKey);
       const next = change(current.links);
-      writeInterpretation(localStorage, traceKey, { ...current, links: next });
-      setSavedTraces(current.traces);
-      setLinkDecisions(next);
+      storeInterpretation(traceKey, { ...current, links: next });
       return true;
     } catch { setLinkMessage('Браузер не смог сохранить решение. Повторите попытку.'); return false; }
   }
 
-  function readTransfer() {
+  function readTransfer(): Interpretation {
     if (!traceKey) throw new Error('Откройте лист для переноса интерпретации.');
-    const data = readInterpretation(localStorage, traceKey);
-    return project?.demo && page === 1 && !data.traces.some(trace => trace.id === demoTrace.id)
-      ? { ...data, traces: [demoTrace, ...data.traces] } : data;
+    const { traces, links } = readInterpretation(localStorage, traceKey);
+    return project?.demo && page === 1 && !traces.some(trace => trace.id === demoTrace.id)
+      ? { links, traces: [demoTrace, ...traces] } : { links, traces };
   }
 
   function applyTransfer(file: TransferFile) {
@@ -261,10 +287,8 @@ function App() {
     const current = readInterpretation(localStorage, traceKey);
     const merged = mergeInterpretation(current, file, project?.demo && page === 1 ? demoTrace.id : undefined);
     if (merged.traces || merged.links) {
-      try { writeInterpretation(localStorage, traceKey, merged.data); }
+      try { storeInterpretation(traceKey, { ...current, ...merged.data }); }
       catch { throw new Error('Браузер не смог сохранить импортированную интерпретацию.'); }
-      setSavedTraces(merged.data.traces);
-      setLinkDecisions(merged.data.links);
     }
     return `Добавлено контуров — ${merged.traces}, решений по связям — ${merged.links}. ` +
       `Пропущено по совпадающим ID: контуров — ${merged.skippedTraces}, решений — ${merged.skippedLinks}.`;
@@ -323,7 +347,7 @@ function App() {
     if (!project?.table.boreholes.length) return;
     const controller = new AbortController();
     request<{ issues: ReviewIssue[] }>(`/api/projects/${project.id}/review?page=${page}`, { signal: controller.signal })
-      .then(result => setReview(result.issues)).catch(() => {});
+      .then(result => { if (!controller.signal.aborted) setReview(result.issues); }).catch(() => {});
     return () => controller.abort();
   }, [project, page]);
 
@@ -650,7 +674,7 @@ function App() {
             </div>
             <button className="quiet legend-button" type="button" onClick={() => setShowLegend(true)}>Условные обозначения</button>
           </div>
-          {!imageFailed && (canMarkTraces || isThree || traces.length > 0) && <div className="drawing-tools trace-tools">
+          {!imageFailed && (canMarkTraces || isThree || traces.length > 0 || !!hiddenProposals?.length) && <div className="drawing-tools trace-tools">
             {canMarkTraces && <div role="group" aria-label="Разметка геологических границ">
               <button type="button" disabled={traceControlsDisabled} onClick={() => beginTrace('lens')}>Разметить линзу</button>
               <button type="button" disabled={traceControlsDisabled} onClick={() => beginTrace('ribbon')}>Разметить пласт</button>
@@ -663,7 +687,7 @@ function App() {
                   if (trace) locateTrace(trace);
                 }}>
                 <option value="" disabled>Выбрать линзу</option>
-                {lenses.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
+                {lenses.map(trace => <option value={trace.id} key={trace.id}>{trace.name}{trace.imageProposal ? ' · предложение по изображению' : ''}</option>)}
               </select></label>
             </div> : isThree && <span className="trace-empty">На этом листе нет размеченных линз.</span>}
             {!!otherTraces.length && <select aria-label="Показать другой контур на исходнике" value={selectedLens ? '' : activeTrace ?? ''}
@@ -672,10 +696,21 @@ function App() {
                 if (trace) locateTrace(trace);
               }}>
               <option value="" disabled>Другие контуры</option>
-              {otherTraces.map(trace => <option value={trace.id} key={trace.id}>{trace.name}</option>)}
+              {otherTraces.map(trace => <option value={trace.id} key={trace.id}>{trace.name}{trace.imageProposal ? ' · предложение по изображению' : ''}</option>)}
             </select>}
             {canMarkTraces && selectedTrace && <button type="button" disabled={traceControlsDisabled}
-              onClick={() => editTrace(selectedTrace)}>{isLens(selectedTrace) ? 'Редактировать линзу' : 'Редактировать контур'}</button>}
+              onClick={() => editTrace(selectedTrace)}>{selectedTrace.imageProposal ? 'Уточнить контур' :
+                isLens(selectedTrace) ? 'Редактировать линзу' : 'Редактировать контур'}</button>}
+            {selectedTrace?.imageProposal && <button type="button" disabled={traceControlsDisabled}
+              onClick={() => setProposalHidden([selectedTrace.id], true)}>Скрыть предложение</button>}
+            {!!hiddenProposals?.length && <button type="button" disabled={traceControlsDisabled}
+              onClick={() => setProposalHidden(hiddenProposals.map(trace => trace.id), false)}>
+              Показать скрытые предложения ({hiddenProposals.length})
+            </button>}
+            {traces.some(trace => trace.imageProposal) && <span className="image-proposal-key"
+              title="Экспериментальный поиск замкнутых контуров">
+              Пунктир — предложение по изображению
+            </span>}
           </div>}
           <div className={comparing ? 'section-panes side-by-side' : 'section-panes'}>
           {isThree && <div className="three-main">
@@ -737,6 +772,11 @@ function App() {
             <button className="quiet" aria-label="Добавить скважину" title="Добавить скважину" onClick={() => edit(rows.length)} disabled={!!busy || !!placement || !!traceMode}><Icon name="plus" />Добавить</button>
           </div>
           <div className={isThree ? 'three-sidebar' : 'data-contents'}>
+          <ReviewGaps key={traceKey} rows={rows} geometry={geometry} review={review} oreLegend={project.ore_legend}
+            disabled={traceControlsDisabled} onEdit={(index, field) => {
+              if (!imageFailed && view === 'three') chooseView('source');
+              edit(index, field);
+            }} />
           {isThree && currentGeometry && <>
             <ThreeFilters wells={sceneModel.wells} visibleWellNumbers={visibleWellNumbers}
               visibleGroups={visibleGroups} oreThresholds={thresholds} onWellChange={toggleWell} onGroupChange={toggleGroup} />
@@ -750,7 +790,7 @@ function App() {
                 setLinkMessage(''); setLinkDraft({ first, replace });
               }} cancel={() => { setLinkDraft(undefined); setLinkMessage(''); }} decide={decideLink} focus={focusLink} />}
           </>}
-          {isThree && (selectedLens ? <LensSelection name={selectedLens.name}
+          {isThree && (selectedLens ? <LensSelection name={selectedLens.imageProposal ? `${selectedLens.name} · предложение по изображению` : selectedLens.name}
             projection={projectedTraces.find(item => item.trace.id === selectedLens.id)}
             geometryPending={!currentGeometry} formatMeters={meters} resolvedTrace={selectedLens} geometry={geometry}
             onLocateCrossing={canLocateEvidence ? locateOnSource : undefined}
@@ -782,7 +822,6 @@ function App() {
             : currentGeometry && <ProfileReference reference={geometry?.profile_reference} />)}
           {rows.length ? <>
             {!isThree && hasMissing && <p className="table-warning">Сверьте с чертежом поля «Уточнить».</p>}
-            {review.length > 0 && <p className="table-warning">Геологическая проверка: {review.length}. Выберите скважину, чтобы увидеть замечания.</p>}
             {(!isThree || (currentGeometry && visibleWellNumbers.size > 0)) &&
               <div className="table-scroll"><table><thead><tr><th>Скважина</th><th>Устье, м</th><th>Вода, м</th><th>Слоёв</th></tr></thead><tbody>
               {rows.map((well, index) => (!isThree || visibleWellNumbers.has(well.number)) &&

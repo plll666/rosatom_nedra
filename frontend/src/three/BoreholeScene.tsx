@@ -43,7 +43,8 @@ export default function BoreholeScene({ model, profileReference, visibleWellNumb
   const showCorrelations = visibleGroups.has('correlations');
   const visibleCorrelations = showCorrelations ? model.correlations.filter(({ leftWell, rightWell, status }) =>
     status !== 'rejected' && visibleWellNumbers.has(leftWell.number) && visibleWellNumbers.has(rightWell.number)) : [];
-  const showTraces = traces.length > 0 && visibleGroups.has('traces');
+  const manualTraces = visibleGroups.has('traces') && traces.some(item => !item.trace.imageProposal);
+  const imageProposals = visibleGroups.has('traces') && traces.some(item => item.trace.imageProposal);
 
   useEffect(() => { dispatch.current = onSelect; }, [onSelect]);
   useEffect(() => { dispatchTrace.current = onTraceSelect; }, [onTraceSelect]);
@@ -122,16 +123,19 @@ export default function BoreholeScene({ model, profileReference, visibleWellNumb
           onClick={() => setAutoRotate(active => !active)}>Автовращение</button>}
       </div>
       <div className="borehole-scene__key" aria-label="Обозначения 3D-разреза">
-        {(visibleCorrelations.length > 0 || showTraces) && <ul>
+        {(visibleCorrelations.length > 0 || manualTraces || imageProposals) && <ul>
           {visibleCorrelations.some(link => !link.status) && <li>
             <i className="proposed" style={{ color: interpretationColors.proposed }} aria-hidden="true" />Предполагаемая связь
           </li>}
           {visibleCorrelations.some(link => link.status === 'confirmed') && <li>
             <i style={{ color: interpretationColors.confirmed }} aria-hidden="true" />Подтверждённая связь
           </li>}
-          {showTraces && <li>
+          {manualTraces && <li>
             <i className="traced" style={{ color: interpretationColors.traced }} aria-hidden="true" />Контур с листа
-            {traces.some(item => item.base) && <small className="borehole-scene__trace-note">(обводка поверх скважин)</small>}
+            {traces.some(item => item.base && !item.trace.imageProposal) && <small className="borehole-scene__trace-note">(обводка поверх скважин)</small>}
+          </li>}
+          {imageProposals && <li>
+            <i className="proposed" style={{ color: interpretationColors.imageProposal }} aria-hidden="true" />Предложение по изображению
           </li>}
         </ul>}
         <small>{metricLayout ? 'Расстояния вдоль профиля в метрах' : 'Расстояния между скважинами условные'}</small>

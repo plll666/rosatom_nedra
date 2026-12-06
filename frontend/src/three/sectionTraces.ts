@@ -3,7 +3,8 @@ import type { SceneWell } from './sceneData';
 
 export type TracePoint = Point & { anchor?: { number: string; index: number } };
 export type WellObservation = { number: string; status: 'absent' | 'unknown' };
-export type SectionTrace = { id: string; name: string; roof: TracePoint[]; base?: TracePoint[]; observations?: WellObservation[] };
+export type SectionTrace = { id: string; name: string; roof: TracePoint[]; base?: TracePoint[]; observations?: WellObservation[];
+  imageProposal?: true };
 
 export function isLens(trace: SectionTrace) {
   const { roof, base } = trace;

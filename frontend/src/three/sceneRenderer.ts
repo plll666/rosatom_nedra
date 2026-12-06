@@ -33,7 +33,7 @@ const front = new THREE.Vector3(0, 0, 1);
 const sameSelection = (a: SceneSelection | null, b: SceneSelection | null) =>
   a?.number === b?.number && a?.layerIndex === b?.layerIndex;
 
-export const interpretationColors = { proposed: '#53636a', confirmed: '#00766d', traced: '#8f4b12' };
+export const interpretationColors = { proposed: '#53636a', confirmed: '#00766d', traced: '#8f4b12', imageProposal: '#712799' };
 
 export function createBoreholeRenderer(
   host: HTMLDivElement,
@@ -91,6 +91,13 @@ export function createBoreholeRenderer(
   const bodyEdge = new LineMaterial({ ...outlineStyle, color: interpretationColors.traced, linewidth: 2.8 });
   const selectedBodyEdge = new LineMaterial({ ...outlineStyle, color: 0x034b8c, linewidth: 3.5 });
   const bodyHalo = new LineMaterial({ ...outlineStyle, color: 0xfff9e9, linewidth: 6, opacity: .96 });
+  const proposalEdge = new LineMaterial({ ...outlineStyle, color: interpretationColors.imageProposal,
+    linewidth: 2.8, dashed: true, dashSize: 1.4, gapSize: .8 });
+  const selectedProposalEdge = new LineMaterial({ ...outlineStyle, color: 0x034b8c,
+    linewidth: 3.5, dashed: true, dashSize: 1.4, gapSize: .8 });
+  const proposalFill = new THREE.MeshBasicMaterial({ color: 0xb874d3, side: THREE.DoubleSide,
+    transparent: true, opacity: .28, depthWrite: false });
+  const proposalLine = new THREE.LineDashedMaterial({ color: interpretationColors.imageProposal, dashSize: 1.4, gapSize: .8 });
   const root = new THREE.Group();
   scene.add(root);
   let grid: THREE.GridHelper | undefined;
@@ -284,7 +291,8 @@ export function createBoreholeRenderer(
       const top = path(roof);
       const bottom = base && path(base);
       const notes = (trace.observations ?? []).map(item => `№ ${item.number}: ${item.status === 'absent' ? 'тело отсутствует' : 'данных нет'}`);
-      const text = [trace.name, 'Контур с листа · нажмите, чтобы открыть исходник', ...notes].join('\n');
+      const origin = trace.imageProposal ? 'Предложение по изображению' : 'Контур с листа';
+      const text = [trace.name, `${origin} · нажмите, чтобы открыть исходник`, ...notes].join('\n');
       if (bottom) {
         const outline = [...top, ...bottom.reverse()];
         if (outline[top.length - 1].equals(outline[top.length])) outline.splice(top.length, 1);
@@ -295,11 +303,13 @@ export function createBoreholeRenderer(
           [...outline, outline[0]].flatMap(point => [point.x, point.y, point.z]),
         );
         const edge = new Line2(outlineGeometry, bodyEdge);
+        if (trace.imageProposal) edge.computeLineDistances();
         const halo = new Line2(outlineGeometry, bodyHalo);
         root.add(fill, halo, edge);
         correlations.push({ object: fill, text, trace }, { object: edge, text, trace, outlineHalo: halo });
       } else {
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(top), traceLine);
+        if (trace.imageProposal) line.computeLineDistances();
         root.add(line);
         correlations.push({ object: line, text, trace });
       }
@@ -327,6 +337,11 @@ export function createBoreholeRenderer(
         if (outlineHalo) {
           outlineHalo.renderOrder = active ? 12 : 10;
           object.renderOrder = outlineHalo.renderOrder + 1;
+        }
+        if (trace.imageProposal) {
+          object.material = outlineHalo ? (active ? selectedProposalEdge : proposalEdge) :
+            object instanceof THREE.Mesh ? (active ? selectedFill : proposalFill) : (active ? selectedDash : proposalLine);
+          continue;
         }
         object.material = outlineHalo ? (active ? selectedBodyEdge : bodyEdge) :
           object instanceof THREE.Mesh ? (active ? selectedFill : traceFill) : (active ? selectedLine : traceLine);
@@ -620,6 +635,7 @@ export function createBoreholeRenderer(
       root.clear();
       for (const material of [...materials.values(), dashedMaterial, confirmedMaterial, selectedLine, selectedDash,
         traceLine, traceFill, selectedFill, bodyEdge, selectedBodyEdge, bodyHalo,
+        proposalEdge, selectedProposalEdge, proposalFill, proposalLine,
         shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
         outlineMaterial, hoverMaterial, hitMaterial, focusBracket.material]) material.dispose();
       for (const geometry of [cylinders, ring, stripe, bracketGeometry]) geometry.dispose();

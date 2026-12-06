@@ -9,6 +9,7 @@ const maxLinePoints = 1024;
 const maxTextLength = 4096;
 
 export type Interpretation = { traces: SectionTrace[]; links: LinkDecision[] };
+type LocalInterpretation = Interpretation & { hiddenProposals?: string[] };
 type Sheet = { page: number; sha256: string; width: number; height: number };
 
 /**
@@ -195,10 +196,10 @@ export function mergeInterpretation(local: Interpretation, file: TransferFile, i
 }
 
 // Keep reading the two original keys until the first successful write of the combined record.
-export function readInterpretation(storage: Storage, key: string): Interpretation {
+export function readInterpretation(storage: Storage, key: string): LocalInterpretation {
   const current = storage.getItem(`${key}:interpretation`);
   if (current !== null) {
-    const data: Interpretation = JSON.parse(current);
+    const data: LocalInterpretation = JSON.parse(current);
     if (!Array.isArray(data?.traces) || !Array.isArray(data?.links)) throw new Error('Некорректная локальная разметка.');
     return data;
   }
@@ -208,6 +209,6 @@ export function readInterpretation(storage: Storage, key: string): Interpretatio
   return { traces, links };
 }
 
-export function writeInterpretation(storage: Storage, key: string, data: Interpretation) {
+export function writeInterpretation(storage: Storage, key: string, data: LocalInterpretation) {
   storage.setItem(`${key}:interpretation`, JSON.stringify(data));
 }

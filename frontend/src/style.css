@@ -198,6 +198,7 @@ header { background: #fbfbf8; }
 .lens-controls { min-width: 0; align-items: center; }
 .lens-controls label { display: flex; gap: 5px; align-items: center; min-width: 0; white-space: nowrap; }
 .lens-controls select { min-width: 0; }
+.image-proposal-key { color: #712799; font-size: .79rem; }
 .trace-empty { color: var(--muted); font-size: .79rem; }
 .zoom { gap: 1px; }
 .zoom button { border-color: transparent; background: transparent; }
