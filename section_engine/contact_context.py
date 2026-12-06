@@ -8,12 +8,52 @@ from .layers import boundary_y, contact_is_selected
 
 
 def attach_boundary_paths(contacts, chains):
-    paths = {chain['id']: chain['path_px'] for chain in chains if chain.get('path_px')}
+    """Keep path provenance after detector fusion without moving contact points.
+
+    A path may interpolate an occlusion. Observed ranges/centers remain separate
+    so downstream sampling cannot mistake every point for observed ink.
+    """
+    by_id = {chain['id']: chain for chain in chains}
     for contact in contacts:
-        if contact.get('chain_id') in paths:
-            contact['boundary_path_px'] = paths[contact['chain_id']]
-        elif contact.get('dotted_evidence', {}).get('observed_centers_px'):
-            contact['boundary_path_px'] = contact['dotted_evidence']['observed_centers_px']
+        ids = list(dict.fromkeys([contact.get('chain_id'), *contact.get('supporting_chain_ids', [])]))
+        candidates = []
+        x, y = contact['point_px']
+        for key in ids:
+            chain = by_id.get(key)
+            if chain is None:
+                continue
+            path = chain.get('path_px') or chain.get('points_px')
+            if not path or len(path) < 2:
+                continue
+            points = np.asarray(path, float)
+            if not points[0, 0] <= x <= points[-1, 0]:
+                continue
+            error = abs(float(np.interp(x, points[:, 0], points[:, 1]))-y)
+            # Fusion may associate two edges of a thick stroke, but it must not
+            # silently attach a distant contour to the retained intersection.
+            if error > 7.5:
+                continue
+            span = float(points[-1, 0]-points[0, 0])
+            candidates.append((error, -span, key, chain, path))
+        if candidates:
+            _, _, key, chain, path = min(candidates, key=lambda item: item[:3])
+            contact['boundary_path_px'] = path
+            contact['boundary_path_chain_id'] = key
+            contact['boundary_path_source'] = 'detected_chain_with_interpolated_gaps'
+            contact.pop('boundary_path_observed_x_ranges', None)
+            contact.pop('boundary_path_observed_centers_px', None)
+            if chain.get('observed_x_ranges'):
+                contact['boundary_path_observed_x_ranges'] = chain['observed_x_ranges']
+            elif chain.get('points_px'):
+                contact['boundary_path_observed_centers_px'] = chain['points_px']
+        else:
+            for kind in ('dotted_evidence', 'dashed_evidence'):
+                centers = contact.get(kind, {}).get('observed_centers_px')
+                if centers:
+                    contact['boundary_path_px'] = centers
+                    contact['boundary_path_observed_centers_px'] = centers
+                    contact['boundary_path_source'] = 'observed_centers_with_interpolated_gaps'
+                    break
 
 
 def _descriptor(gray):
