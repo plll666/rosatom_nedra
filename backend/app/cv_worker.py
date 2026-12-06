@@ -22,6 +22,7 @@ from .evaluation.annotation import AnnotatedWell
 from .models import MAX_LAYERS_PER_WELL, Borehole, Layer, TableData
 from .ocr_worker import read_labels, report_progress
 from .ore import extract_ore
+from .worker_events import WellPublisher
 
 RESOURCE_DIR = Path(__file__).resolve().parents[1] / 'resources'
 
@@ -71,7 +72,7 @@ def project_result(result: dict, width: int, height: int) -> dict:
 
 
 def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
-        extract_layers=True, ore_legend=None) -> dict:
+        extract_layers=True, ore_legend=None, on_well=None) -> dict:
     started = perf_counter()
     with Image.open(image_path) as image:
         rgb = np.asarray(image.convert('RGB'))
@@ -88,10 +89,21 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
             cascade = RefinedLithology(os.environ.get('DINO_MODEL_DIR', '/srv/models/dinov2-small'))
         return cascade.classify_layer(image, well, layer, patches, selected_catalog)
 
+    def publish(partial):
+        if on_well is not None:
+            preview = project_result(partial, rgb.shape[1], rgb.shape[0])
+            if not extract_layers:
+                for row in preview['table']['boreholes']:
+                    row['layers'] = []
+                preview['layer_proposals'] = {}
+                for anchor in preview['anchors']:
+                    anchor['layers'], anchor['table_layers'] = [], {}
+            on_well(preview)
+
     report_progress('layers')
     result, diagnostics = extract_document(rgb, engine, catalog=catalog,
         legend_id=legend_id if catalog else None, contact_method='profile_dotted', layer_classifier=classify,
-        merge_strokes=True)
+        merge_strokes=True, **({'on_well': publish} if on_well is not None else {}))
     failed = [item for item in diagnostics if item.get('reason') == 'extraction_error']
     if failed:
         raise ValueError('Ошибка CV в одном из профилей: ' + str(failed[0].get('error', '')))
@@ -130,9 +142,11 @@ def main():
     parser.add_argument('--ore', choices=['annex-10', 'annex-66'])
     parser.add_argument('--lithology-legend', choices=['appendix-10', 'appendix-23', 'appendix-66'])
     args = parser.parse_args()
+    publish = WellPublisher()
     with redirect_stdout(sys.stderr):
         evidence = run(args.image, legend_id=args.lithology_legend, auto_lithology=not args.no_auto_lithology,
-                       extract_layers=args.layers, ore_legend=args.ore)
+                       extract_layers=args.layers, ore_legend=args.ore,
+                       on_well=publish if publish.folder is not None else None)
     print(json.dumps(evidence))
 
 

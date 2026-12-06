@@ -160,9 +160,16 @@ def make_field(fid, value=None, record=None, editable=True):
             'confidence':record['score'] if record else None,'editable':editable,'evidence':evidence}
 
 
+def _result(roi, calibration, wells, issues):
+    return {'schema_version':'1.0.0','id':'result-1','project_id':'project-1','revision':1,
+            'view':'automatic','calculation_status':'ready','created_at':datetime.now(timezone.utc).isoformat(),
+            'profiles':[{'id':'profile-1','image_id':'image-1','name':'Разрез','roi_bbox':roi}],
+            'calibrations':[calibration], 'wells':wells,'issues':issues}
+
+
 def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='hybrid',
             ruler_panel_bbox=None,document_cache=None,axis_seeds=None,layer_classifier=None,refine_boundaries=True,adaptive_patches=True,
-            merge_strokes=False):
+            merge_strokes=False,on_well=None):
     if contact_method not in ('profile_dashed', 'profile_dotted', 'profile', 'traced', 'hybrid', 'lsd', 'hough'):
         raise ValueError('Unsupported contact method')
     if catalog is not None and (not legend_id or catalog['legend_id']!=legend_id):
@@ -471,6 +478,9 @@ def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='h
             issues.append({'id':well['id']+'-ore-review','severity':'warning','code':'ORE_CONTOURS_REVIEW_REQUIRED',
                 'message':'Найдены только геометрические кандидаты замкнутых цветных контуров; подтвердите руду и её класс по легенде. Пустой список не доказывает отсутствие руды',
                 'target_id':well['id']})
+        if on_well is not None:
+            on_well(_result(roi, public_calibration, [well],
+                            [item for item in issues if item['target_id'] in (well['id'], 'profile-1')]))
     diagnostics.append({'kind':'ore','zones':ore_zones,'legend_id':legend_id,'label_assignment':ore_assignment_diagnostics})
     diagnostics.append({'kind':'calibration','anchors':anchors,'fit':calibration,'reference_lines':reference_lines,'grid_records':grid_records,
         'contact_method':contact_method,'horizontal':horizontal,'horizontal_diagnostics':horizontal_diagnostics,
@@ -479,11 +489,7 @@ def extract(rgb, roi, engine, *, catalog=None, legend_id=None, contact_method='h
     if seed_rejections:
         diagnostics.append({'kind':'axis_seed_filter','rejected':seed_rejections,
                             'tolerance_px':tolerance,'seeds':list(axis_seeds)})
-    result={'schema_version':'1.0.0','id':'result-1','project_id':'project-1','revision':1,
-            'view':'automatic','calculation_status':'ready','created_at':datetime.now(timezone.utc).isoformat(),
-            'profiles':[{'id':'profile-1','image_id':'image-1','name':'Разрез','roi_bbox':roi}],
-            'calibrations':[public_calibration],
-            'wells':wells,'issues':issues}
+    result=_result(roi, public_calibration, wells, issues)
     return result,diagnostics
 
 

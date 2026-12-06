@@ -168,6 +168,42 @@ def test_worker_passes_selected_legend_and_classifier(tmp_path, monkeypatch):
     assert calls['catalog'] is None and calls['legend_id'] is None
 
 
+@pytest.mark.parametrize('extract_layers', [True, False])
+def test_worker_publishes_completed_well_before_global_ore(tmp_path, monkeypatch, extract_layers):
+    from backend.app import cv_worker
+    published, phases = [], []
+    monkeypatch.setattr(cv_worker, 'RapidOCR', lambda **kwargs: object())
+    monkeypatch.setattr(cv_worker, 'read_labels', lambda image, engine: [])
+    monkeypatch.setattr(cv_worker, 'load_catalog', lambda path: {'legend_id': path.parent.name})
+
+    def document(image, engine, **options):
+        options['on_well'](result())
+        assert len(published) == 1 and not phases
+        return result(), []
+
+    def ore(image, labels, table, anchors, units, legend):
+        assert len(published) == 1
+        phases.append('ore')
+        table.boreholes[0].uranium_001.top = 2
+        table.boreholes[0].uranium_001.bottom = 4
+        return {}, legend
+
+    monkeypatch.setattr(cv_worker, 'extract_document', document)
+    monkeypatch.setattr(cv_worker, 'extract_ore', ore)
+    image = tmp_path / 'section.png'
+    Image.new('RGB', (300, 300), 'white').save(image)
+    final = cv_worker.run(image, legend_id='appendix-23', extract_layers=extract_layers, on_well=published.append)
+    partial = published[0]
+    assert partial['table']['boreholes'][0]['uranium_001'] == dict(top=None, bottom=None)
+    assert partial['table']['boreholes'][0]['layers'] == final['table']['boreholes'][0]['layers']
+    assert partial['anchors'] == final['anchors']
+    assert phases == (['ore'] if extract_layers else [])
+    if extract_layers:
+        assert final['table']['boreholes'][0]['uranium_001'] == dict(top=2, bottom=4)
+    else:
+        assert partial['layer_proposals'] == {}
+
+
 def test_pdf_tables_remain_separate_with_the_new_cv(tmp_path, monkeypatch):
     import pymupdf
     from fastapi.testclient import TestClient

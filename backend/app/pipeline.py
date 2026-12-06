@@ -28,7 +28,8 @@ def run_pipeline(image: Path) -> tuple[TableData, list[LogEntry]]:
 def run_with_evidence(image: Path, *, extract_layers: bool = True,
                       auto_lithology: bool = True, cancelled: Event | None = None,
                       progress: Callable[[str], None] | None = None,
-                      lithology_legend: str | None = None) -> tuple[TableData, list[LogEntry], dict]:
+                      lithology_legend: str | None = None,
+                      well_ready: Callable[[dict], None] | None = None) -> tuple[TableData, list[LogEntry], dict]:
     options = ['--evidence', '--layers'] if extract_layers else ['--evidence']
     if extract_layers and not auto_lithology:
         options.append('--no-auto-lithology')
@@ -46,8 +47,24 @@ def run_with_evidence(image: Path, *, extract_layers: bool = True,
             raise ExtractionCancelled
         with TemporaryDirectory() as temporary:
             stage_file = Path(temporary) / 'stage.txt'
+            events = Path(temporary) / 'wells'
+            sequence = 1
+
+            def receive_wells():
+                nonlocal sequence
+                while True:
+                    event = events / f'well-{sequence:06d}.json'
+                    if not event.is_file():
+                        return
+                    evidence = json.loads(event.read_text(encoding='utf-8'))
+                    if well_ready is not None:
+                        well_ready(evidence)
+                    sequence += 1
+
             command = [sys.executable, '-m', f'{__package__}.{worker_module}', str(image), *options]
             environment = {**os.environ, 'SECTION_OCR_PROGRESS': str(stage_file)}
+            if well_ready is not None:
+                environment['SECTION_OCR_WELLS'] = str(events)
             if progress:
                 progress('labels')
             with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -62,8 +79,10 @@ def run_with_evidence(image: Path, *, extract_layers: bool = True,
                             raise subprocess.TimeoutExpired(command, timeout)
                         try:
                             output, stderr = worker.communicate(timeout=.25)
+                            receive_wells()
                             break
                         except subprocess.TimeoutExpired:
+                            receive_wells()
                             if progress and stage_file.exists():
                                 try:
                                     stage = stage_file.read_text(encoding='ascii').strip()

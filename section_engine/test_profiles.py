@@ -129,6 +129,7 @@ class ProfileTests(unittest.TestCase):
                    {'bbox':[100,0,900,500],'axis_columns':1,'panel_bbox':top_panel},
                    {'bbox':[800,600,1600,1100],'axis_columns':1,'panel_bbox':bottom_panel}]
         calls=[]
+        published=[]
         def fake_extract(rgb, roi, engine, **options):
             calls.append((roi,options))
             top=100 if len(calls)<3 else 700
@@ -139,10 +140,11 @@ class ProfileTests(unittest.TestCase):
                               'axis':[[200,top],[200,top+300]]}],
                     'issues':[{'id':'issue-1','target_id':'well-1'}]}
             detail=[{'well_id':'well-1','refined_axis':[[200,top],[200,top+300]]}]
+            options['on_well'](result)
             return result,detail
         with patch('section_engine.profiles._propose_profile_rois', return_value=(proposals, [])), \
              patch('section_engine.pipeline.extract', side_effect=fake_extract):
-            result, diagnostics=extract_document(image, object(), token='forwarded')
+            result, diagnostics=extract_document(image, object(), token='forwarded', on_well=published.append)
 
         self.assertEqual(len(calls),3)
         self.assertEqual(calls[0][1]['ruler_panel_bbox'],top_panel)
@@ -153,6 +155,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(len(result['profiles']),2)
         self.assertEqual([p['name'] for p in result['profiles']],['Разрез 1','Разрез 2'])
         self.assertEqual(len(result['wells']),2)  # Same axis, different OCR ID: keep only first.
+        self.assertEqual(len(published),2)
+        self.assertEqual([p['wells'][0]['axis'] for p in published], [w['axis'] for w in result['wells']])
+        self.assertEqual(published[0]['wells'][0]['profile_id'], published[0]['profiles'][0]['id'])
+        self.assertNotEqual(published[0]['wells'][0]['id'], published[1]['wells'][0]['id'])
         self.assertEqual([w['number']['value'] for w in result['wells']],['1001','1001'])
         ids=[]
         for node in [result]:

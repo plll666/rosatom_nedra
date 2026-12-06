@@ -18,6 +18,7 @@ from .evaluation.annotation import Anchor
 from .layers import RockTemplates, horizontal_grid_rows, suggest_layers
 from .models import Borehole, Layer, TableData
 from .ore import extract_ore
+from .worker_events import WellPublisher
 
 
 class WellMatch(NamedTuple):
@@ -228,6 +229,19 @@ if __name__ == "__main__":
         anchors = [well.model_dump() for well in geometry]
         layer_proposals = {}
         layer_error = False
+        publish = WellPublisher()
+        published = set()
+
+        def publish_well(match):
+            number = match.well.number
+            publish({'table': TableData(boreholes=[match.well]).model_dump(),
+                     'width': width, 'height': height, 'labels': [],
+                     'well_labels': {number: well_labels[number]},
+                     'anchors': [anchor for anchor in anchors if anchor['number'] == number],
+                     'layer_proposals': {number: layer_proposals.get(number, [])},
+                     'layer_error': layer_error, 'ore_proposals': {}})
+            published.add(number)
+
         if geometry and '--layers' in sys.argv[2:]:
             report_progress('layers')
             try:
@@ -256,6 +270,10 @@ if __name__ == "__main__":
                     if proposals:
                         match.well.layers = layers
                         layer_proposals[well.number] = proposals
+                    publish_well(match)
+        for match in matches:
+            if match.well.number not in published:
+                publish_well(match)
         ore_proposals, ore_legend = {}, None
         if geometry and '--layers' in sys.argv[2:]:
             report_progress('ore')

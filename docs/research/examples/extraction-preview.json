@@ -1,0 +1,39 @@
+{
+  "job": {
+    "id": "aabbccddeeff",
+    "page": 1,
+    "state": "running",
+    "stage": "lithology",
+    "auto_lithology": true,
+    "lithology_legend": "appendix-23",
+    "completed_wells": 1,
+    "logs": [],
+    "error": null,
+    "error_status": null
+  },
+  "preview": {
+    "id": "aabbccddeeff",
+    "page": 1,
+    "state": "running",
+    "width": 300,
+    "height": 300,
+    "table": {
+      "boreholes": [
+        {
+          "number": "EXAMPLE-48",
+          "mouth_elevation": 100,
+          "water_elevation": null,
+          "layers": [
+            {"bottom_elevation": 90, "description": "Базальты"},
+            {"bottom_elevation": 80, "description": ""}
+          ],
+          "uranium_001": {"top": null, "bottom": null},
+          "uranium_below_001": {"top": null, "bottom": null},
+          "ore_legend": null
+        }
+      ]
+    },
+    "geometry": null,
+    "pending_fields": ["ore"]
+  }
+}

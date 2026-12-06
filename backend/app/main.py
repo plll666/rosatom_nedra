@@ -39,6 +39,7 @@ from .evaluation.geometry import check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
 from .geometry import LithologySuggestion, PageGeometry, annotation_from_ocr, calibrate
 from .export_xlsx import export_to_bytes, read_workbook
+from .extraction_preview import ExtractionPreview, append_preview, clear_preview, finish_preview, load_preview
 from .models import MAX_LAYERS_PER_WELL, Borehole, Drawing, LogEntry, ProcessResult, ProjectInfo, ProjectState, TableData
 from .ore import ore_labels
 from .pipeline import ExtractionCancelled, run_with_evidence
@@ -397,6 +398,7 @@ class ExtractionStatus(BaseModel):
     logs: list[LogEntry] = Field(default_factory=list)
     error: str | None = None
     error_status: int | None = None
+    completed_wells: int = 0
 
 
 ACTIVE_EXTRACTIONS: dict[str, tuple[ExtractionStatus, Event]] = {}
@@ -427,12 +429,29 @@ def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: E
             status.state = 'running'
             status.stage = stage
 
+    def well_ready(evidence: dict) -> None:
+        with EXTRACTION_LOCK, TABLE_LOCK:
+            if cancelled.is_set():
+                raise ExtractionCancelled
+            latest = load_project(project.id)
+            current = latest.table_for(status.page)
+            if current != project.table_for(status.page):
+                raise HTTPException(409, 'Таблица изменилась во время распознавания. Ручные правки сохранены.')
+            incoming = TableData.model_validate(evidence['table'])
+            if any(well.number in {row.number for row in current.boreholes} for well in incoming.boreholes):
+                raise HTTPException(409, 'Номер распознанной скважины уже есть в таблице. Существующие строки сохранены.')
+            if len(current.boreholes) + status.completed_wells + len(incoming.boreholes) > 1000:
+                raise HTTPException(422, 'Достигнут предел таблицы: 1000 скважин.')
+            preview = append_preview(latest, status.page, status.id, evidence)
+            status.completed_wells = len(preview.table.boreholes)
+
     try:
         update('raster')
         image = page_image(project, status.page)
         table, logs, evidence = run_with_evidence(image, auto_lithology=status.auto_lithology,
-                                                 cancelled=cancelled, progress=update,
-                                                 lithology_legend=status.lithology_legend)
+                                                  cancelled=cancelled, progress=update,
+                                                  lithology_legend=status.lithology_legend,
+                                                  well_ready=well_ready)
         with EXTRACTION_LOCK, TABLE_LOCK:
             if cancelled.is_set():
                 raise ExtractionCancelled
@@ -464,6 +483,11 @@ def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: E
             status.state = 'done'
             status.stage = 'done'
             status.logs = logs
+            status.completed_wells = len(table.boreholes)
+            try:
+                finish_preview(latest, status.page, status.id, 'done')
+            except OSError:
+                LOGGER.exception('Could not remove completed preview for extraction %s', status.id)
             finish_extraction(project, status)
         return ProcessResult(table=result, logs=logs)
     except Exception as error:
@@ -479,6 +503,10 @@ def run_extraction(project: ProjectState, status: ExtractionStatus, cancelled: E
                     'Не удалось обработать страницу. Заполните таблицу вручную или повторите попытку.')
                 if not isinstance(error, HTTPException):
                     LOGGER.exception('Extraction %s failed', status.id)
+            try:
+                finish_preview(project, status.page, status.id, status.state)
+            except OSError:
+                LOGGER.exception('Could not update preview for extraction %s', status.id)
             finish_extraction(project, status)
         return None
 
@@ -495,6 +523,10 @@ def queue_extraction(project_id: str, page: int, auto_lithology: bool, lithology
             raise HTTPException(503, 'Очередь распознавания заполнена. Повторите попытку позже.')
         status = ExtractionStatus(id=store.new_id(), page=page, auto_lithology=auto_lithology,
                                   lithology_legend=lithology_legend)
+        try:
+            clear_preview(project, page)
+        except OSError as error:
+            raise HTTPException(503, 'Не удалось подготовить сохранение готовых скважин. Повторите попытку.') from error
         cancelled = Event()
         ACTIVE_EXTRACTIONS[project_id] = (status, cancelled)
         return status, EXTRACTION_WORKER.submit(run_extraction, project, status, cancelled)
@@ -526,6 +558,29 @@ def get_extraction(project_id: str, job_id: str) -> ExtractionStatus:
     project = get_project(project_id)
     with EXTRACTION_LOCK:
         return extraction_status(project, job_id)
+
+
+@app.get('/api/projects/{project_id}/active-extraction', response_model=ExtractionStatus | None)
+def get_active_extraction(project_id: str, page: int = 1) -> ExtractionStatus | None:
+    get_project(project_id, page)
+    with EXTRACTION_LOCK:
+        active = ACTIVE_EXTRACTIONS.get(project_id)
+        return active[0].model_copy(deep=True) if active and active[0].page == page else None
+
+
+@app.get('/api/projects/{project_id}/extraction-preview', response_model=ExtractionPreview | None)
+def get_extraction_preview(project_id: str, page: int = 1) -> ExtractionPreview | None:
+    with EXTRACTION_LOCK:
+        project = get_project(project_id, page)
+        if page in project.extracted_pages:
+            return None
+        preview = load_preview(project, page)
+        active = ACTIVE_EXTRACTIONS.get(project_id)
+        if preview is not None and active and active[0].page == page and active[0].id != preview.id:
+            return None
+        if preview is not None and preview.state == 'running' and (not active or active[0].id != preview.id):
+            preview.state = 'interrupted'
+        return preview
 
 
 @app.delete('/api/projects/{project_id}/extract/{job_id}', response_model=ExtractionStatus)

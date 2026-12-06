@@ -379,7 +379,25 @@ def _remap_ids(node, mapping):
     return node
 
 
-def extract_document(rgb, engine, **options):
+def _prefix_ids(result, prefix):
+    mapping = {}
+
+    def collect(node):
+        if isinstance(node, dict):
+            value = node.get('id')
+            if isinstance(value, str) and value != result.get('id'):
+                mapping[value] = f'{prefix}-{value}'
+            for child in node.values():
+                collect(child)
+        elif isinstance(node, list):
+            for child in node:
+                collect(child)
+
+    collect(result)
+    return mapping
+
+
+def extract_document(rgb, engine, *, on_well=None, **options):
     """Extract OCR-confirmed profiles; isolate proposal failures and report them."""
     if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[2] != 3 or not rgb.size:
         return _empty_result('INVALID_IMAGE', 'Ожидалось непустое RGB-изображение'), [
@@ -400,6 +418,17 @@ def extract_document(rgb, engine, **options):
             continue
         try:
             call_options = dict(options)
+            if on_well is not None:
+                prior = [] if combined is None else combined['wells']
+
+                def publish(partial):
+                    if any(_is_duplicate_well(well, prior) for well in partial['wells']):
+                        return
+                    # Preview IDs remain distinct even if a previous ROI failed.
+                    mapping = _prefix_ids(partial, f'preview-{index}')
+                    on_well(_remap_ids(partial, mapping))
+
+                call_options['on_well'] = publish
             call_options['ruler_panel_bbox'] = proposal.get('panel_bbox')
             call_options['document_cache'] = document_cache
             # Auto-ROI geometry supplies independent shaft columns. Restrict
@@ -436,20 +465,7 @@ def extract_document(rgb, engine, **options):
             continue
 
         accepted += 1
-        mapping = {}
-
-        def collect(node):
-            if isinstance(node, dict):
-                value = node.get('id')
-                if isinstance(value, str) and value != result.get('id'):
-                    mapping[value] = f'auto-{accepted}-{value}'
-                for child in node.values():
-                    collect(child)
-            elif isinstance(node, list):
-                for child in node:
-                    collect(child)
-
-        collect(result)
+        mapping = _prefix_ids(result, f'auto-{accepted}')
         result = _remap_ids(result, mapping)
         detail = _remap_ids(detail, mapping)
         result['profiles'][0]['name'] = f'Разрез {accepted}'

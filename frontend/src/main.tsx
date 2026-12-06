@@ -19,7 +19,9 @@ type Drawing = { source_page: number; area: Area | null };
 type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table;
   ore_legend: OreLegend | null; extracted_pages: number[]; pdf: boolean; drawings: Drawing[] };
 type Extraction = { id: string; page: number; state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
-  stage: string; logs: { text: string }[]; error: string | null };
+  stage: string; logs: { text: string }[]; error: string | null; completed_wells: number };
+type ExtractionPreview = { id: string; page: number; state: 'running' | 'cancelled' | 'failed' | 'interrupted';
+  table: Table; geometry: Geometry | null; pending_fields: string[] };
 type ReviewIssue = { index: number; field: string; message: string };
 const extractionStages: Record<string, string> = { queued: 'Ожидаем очередь…', raster: 'Готовим страницу…',
   labels: 'Читаем номера и числовые подписи…', anchors: 'Сверяем устья, воду и забои…',
@@ -33,6 +35,7 @@ const meters = (value: number | null) => value === null ? '—' : number.format(
 const recognizing = 'Распознаём скважины и слои…';
 const hasBounds = (interval: Interval) => interval.top !== null || interval.bottom !== null;
 const maxLayersPerWell = 1000;
+const workspaceKey = 'georazrez-workspace';
 const needsReview = (well: Well) => well.mouth_elevation === null || !well.layers.length
   || well.layers.some(layer => layer.bottom_elevation === null || !layer.description.trim())
   || [well.uranium_001, well.uranium_below_001].some(interval => (interval.top === null) !== (interval.bottom === null));
@@ -80,7 +83,9 @@ function App() {
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [imageFailed, setImageFailed] = useState(false);
-  const [geometry, setGeometry] = useState<Geometry | null>(null);
+  const [finalGeometry, setGeometry] = useState<Geometry | null>(null);
+  const [preview, setPreview] = useState<(ExtractionPreview & { projectId: string }) | null>(null);
+  const previewRequestVersion = useRef(0);
   const [layerPointVersion, setLayerPointVersion] = useState(0);
   const [hoveredWell, setHoveredWell] = useState<string>();
   const [highlighted, setHighlighted] = useState<FocusTarget & { tick: number }>();
@@ -95,16 +100,29 @@ function App() {
   const [busy, setBusy] = useState('');
   const [extraction, setExtraction] = useState<Extraction>();
   const [cancelPending, setCancelPending] = useState(false);
+  const followingExtraction = useRef(false);
   const [review, setReview] = useState<ReviewIssue[]>([]);
   const [pageOreLegend, setPageOreLegend] = useState<OreLegend | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const rows = project?.table.boreholes ?? [];
+  const shownPreview = preview?.projectId === project?.id && preview?.page === page
+    && (!extraction || extraction.id === preview?.id) ? preview : null;
+  const savedRows = project?.table.boreholes ?? [];
+  const savedNumbers = new Set(savedRows.map(well => well.number));
+  const previewRows = shownPreview?.table.boreholes.filter(well => !savedNumbers.has(well.number)) ?? [];
+  const rows = [...savedRows, ...previewRows];
+  const previewNumbers = new Set(previewRows.map(well => well.number));
+  const geometry = shownPreview?.geometry ? { ...shownPreview.geometry,
+    wells: [...(finalGeometry?.wells ?? []), ...shownPreview.geometry.wells.filter(well => previewNumbers.has(well.number))],
+    manual_layers: { ...shownPreview.geometry.manual_layers, ...finalGeometry?.manual_layers },
+    lithology_suggestions: { ...shownPreview.geometry.lithology_suggestions, ...finalGeometry?.lithology_suggestions },
+  } : finalGeometry;
   const canExtract = project && !project.demo && !project.extracted_pages.includes(page);
   const hasMissing = rows.some(needsReview);
   const selected = rows[selection];
+  const selectedIsPreview = !!selected && previewNumbers.has(selected.number);
   const thresholds = oreThresholds(selected?.ore_legend ?? project?.ore_legend);
   const selectedReview = review.filter(issue => issue.index === selection);
   const selectedGeometry = geometry?.wells.find(well => well.number === selected?.number);
@@ -153,6 +171,28 @@ function App() {
   }
 
   useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(workspaceKey) || 'null');
+      if (!saved || typeof saved.id !== 'string' || !/^[a-f0-9]{12}$/.test(saved.id)
+          || !Number.isInteger(saved.page) || saved.page < 1) return;
+      void run('Открываем последнее изображение…', async () => {
+        const latest = await requestProject(`/api/projects/${saved.id}?page=${saved.page}`);
+        setFiles(Array.isArray(saved.files) ? saved.files.filter((file: { id?: string; name?: string }) =>
+          typeof file?.id === 'string' && /^[a-f0-9]{12}$/.test(file.id) && typeof file.name === 'string')
+          : [{ id: latest.id, name: latest.file_name }]);
+        changeDrawing(saved.page, latest);
+      });
+    } catch { /* Session restoration is optional when browser storage is unavailable. */ }
+  }, []);
+
+  useEffect(() => {
+    if (!project) return;
+    try {
+      sessionStorage.setItem(workspaceKey, JSON.stringify({ id: project.id, page, files }));
+    } catch { /* Recognition and server-side persistence do not depend on browser storage. */ }
+  }, [project, page, files]);
+
+  useEffect(() => {
     setGeometry(null); setHoveredWell(undefined); setHighlighted(undefined);
     if (!project) return;
     const controller = new AbortController();
@@ -160,6 +200,34 @@ function App() {
       .then(setGeometry).catch(() => {});
     return () => controller.abort();
   }, [project, page, layerPointVersion]);
+
+  useEffect(() => {
+    setPreview(null);
+    if (!project) return;
+    const version = ++previewRequestVersion.current;
+    const controller = new AbortController();
+    request<ExtractionPreview | null>(`/api/projects/${project.id}/extraction-preview?page=${page}`, { signal: controller.signal })
+      .then(value => {
+        if (!controller.signal.aborted && version === previewRequestVersion.current) {
+          setPreview(value ? { ...value, projectId: project.id } : null);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [project, page]);
+
+  useEffect(() => {
+    if (!project) return;
+    const controller = new AbortController();
+    request<Extraction | null>(`/api/projects/${project.id}/active-extraction?page=${page}`, { signal: controller.signal })
+      .then(job => {
+        if (!controller.signal.aborted && job && !followingExtraction.current) {
+          followingExtraction.current = true;
+          void run(recognizing, () => followExtraction(project, page, job));
+        }
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [project, page]);
 
   useEffect(() => {
     setReview([]);
@@ -203,21 +271,51 @@ function App() {
     const endpoint = `/api/projects/${drawing.id}/extract`;
     const params = new URLSearchParams({ page: String(sheet), auto_lithology: String(autoLithology) });
     if (lithologyLegend) params.set('lithology_legend', lithologyLegend);
+    ++previewRequestVersion.current;
+    followingExtraction.current = true;
     try {
-      let job = await request<Extraction>(`${endpoint}?${params}`, { method: 'POST' });
+      const job = await request<Extraction>(`${endpoint}?${params}`, { method: 'POST' });
+      setPreview(null);
+      await followExtraction(drawing, sheet, job);
+    } finally {
+      followingExtraction.current = false;
+    }
+  }
+
+  async function followExtraction(drawing: Project, sheet: number, initial: Extraction) {
+    ++previewRequestVersion.current;
+    const endpoint = `/api/projects/${drawing.id}/extract`;
+    let previewCount = 0;
+    const showProgress = async (job: Extraction) => {
       setExtraction(job);
+      if (job.completed_wells > previewCount || job.state === 'failed' || job.state === 'cancelled') {
+        try {
+          const value = await request<ExtractionPreview | null>(`/api/projects/${drawing.id}/extraction-preview?page=${sheet}`);
+          if (value?.id === job.id) {
+            setPreview({ ...value, projectId: drawing.id });
+            previewCount = value.table.boreholes.length;
+          }
+        } catch { /* Keep polling the job; a temporary preview read failure must not interrupt recognition. */ }
+      }
+    };
+    try {
+      let job = initial;
+      await showProgress(job);
       while (job.state === 'queued' || job.state === 'running') {
         await new Promise(resolve => window.setTimeout(resolve, 650));
         job = await request<Extraction>(`${endpoint}/${job.id}`);
-        setExtraction(job);
+        await showProgress(job);
       }
       if (job.state === 'failed') throw new Error(job.error || 'Обработку не удалось завершить.');
-      if (job.state === 'cancelled') setNotice('Распознавание отменено. Можно ввести данные вручную или запустить заново.');
+      if (job.state === 'cancelled') setNotice('Распознавание отменено. Готовые скважины сохранены для просмотра. Можно запустить заново.');
       else {
-        setProject(await requestProject(`/api/projects/${drawing.id}?page=${sheet}`)); setSelection(0);
+        const updated = await requestProject(`/api/projects/${drawing.id}?page=${sheet}`);
+        setProject(updated); setPreview(null);
+        setSelection(value => Math.max(0, Math.min(value, updated.table.boreholes.length - 1)));
         setNotice(job.logs.map(log => log.text).join(' '));
       }
     } finally {
+      followingExtraction.current = false;
       setExtraction(undefined); setCancelPending(false);
     }
   }
@@ -315,6 +413,7 @@ function App() {
   const [editIndex, setEditIndex] = useState(0);
   const [editField, setEditField] = useState<WellField>('number');
   function edit(index: number, field: WellField = 'number') {
+    if (shownPreview) return;
     setEditIndex(index); setError(''); setConflict(false);
     setEditField(field);
     if (rows[index]) {
@@ -330,9 +429,11 @@ function App() {
   }
 
   function editCell(index: number, field: WellField, label: string, value: ReactNode) {
-    return <button type="button" className="well-cell-edit" disabled={!!busy || !!placement}
-      aria-label={`Изменить ${label} скважины № ${rows[index].number}`} title={`Изменить ${label}`}
-      onClick={event => { event.stopPropagation(); edit(index, field); }}>{value}</button>;
+    const viewing = !!shownPreview || !!extraction;
+    return <button type="button" className="well-cell-edit" disabled={!!placement || (!!busy && !viewing)}
+      aria-label={`${viewing ? 'Показать' : 'Изменить'} ${label} скважины № ${rows[index].number}`}
+      title={viewing ? 'Выбрать скважину для просмотра' : `Изменить ${label}`}
+      onClick={event => { event.stopPropagation(); if (viewing) selectWell(index); else edit(index, field); }}>{value}</button>;
   }
 
   function refreshEditedTable() {
@@ -412,8 +513,19 @@ function App() {
             busy={!!busy} error={error} refresh={conflict ? refreshEditedTable : undefined}
             close={() => { setEditing(undefined); setError(''); }} save={saveWell} remove={() => saveWell(null)} /> : <>
           <div className="panel-head"><h2>Скважины <small className="well-count">{rows.length}</small></h2>
-            <button className="quiet" aria-label="Добавить скважину" title="Добавить скважину" onClick={() => edit(rows.length)} disabled={!!busy || !!placement}><Icon name="plus" />Добавить</button>
-          </div>
+            <button className="quiet" aria-label="Добавить скважину" title="Добавить скважину" onClick={() => edit(rows.length)} disabled={!!busy || !!placement || !!shownPreview}><Icon name="plus" />Добавить</button>
+           </div>
+           {shownPreview && <div className="table-warning" role="status">
+             <strong>Готово скважин: {previewRows.length}.</strong>{' '}
+             {extraction || shownPreview.state === 'running' ? 'Распознавание продолжается — готовые скважины уже можно изучать.'
+               : shownPreview.state === 'cancelled' ? 'Распознавание отменено. Готовая часть сохранена.'
+               : shownPreview.state === 'failed' ? 'Обработка завершилась с ошибкой. Готовая часть сохранена.'
+               : 'Обработка прервана. Готовая часть сохранена.'}
+             <p>Предварительный результат доступен для просмотра. Итоговая сверка оруднения ещё не завершена.{' '}
+               {shownPreview.state === 'running' ? 'Редактирование и экспорт откроются после завершения задания.'
+                 : 'Для редактирования и экспорта завершите распознавание повторным запуском.'}</p>
+             {!extraction && <button className="quiet" onClick={() => { setPreview(null); setSelection(0); }}>Показать сохранённую таблицу</button>}
+           </div>}
           {rows.length ? <>
             {hasMissing && <p className="table-warning">Сверьте с чертежом поля «Уточнить».</p>}
             {review.length > 0 && <p className="table-warning">Геологическая проверка: {review.length}. Выберите скважину, чтобы увидеть замечания.</p>}
@@ -432,7 +544,7 @@ function App() {
                 <td>{editCell(index, 'layerCount', 'количество слоёв', well.layers.length || <Missing field="данные о слоях" />)}</td>
               </tr>)}
             </tbody></table></div>
-            {selected && <section className="layers" aria-label={`Скважина № ${selected.number}`}><div className="selected-head"><h3>Скважина № {selected.number}</h3><button className="quiet" disabled={!!busy || !!placement} onClick={() => edit(selection)}>Редактировать скважину</button></div>
+            {selected && <section className="layers" aria-label={`Скважина № ${selected.number}`}><div className="selected-head"><h3>Скважина № {selected.number}</h3><button className="quiet" disabled={!!busy || !!placement || !!shownPreview} onClick={() => edit(selection)}>Редактировать скважину</button></div>
                 <div className="layers-body">
                   {selectedReview.length > 0 && <ul className="geology-review" aria-label="Геологическая проверка скважины">
                     {selectedReview.map(issue => <li key={`${issue.field}:${issue.message}`}>{issue.message}</li>)}
@@ -466,7 +578,7 @@ function App() {
                   return <tr key={index}><td>{index + 1}</td><td>{elevation === null ? <Missing field={`подошва слоя ${index + 1}`} /> : <>
                     {position && !imageFailed ? <button className="layer-link" disabled={!!placement} onClick={() => locate({ point: position })}
                       aria-label={`Показать подошву ${index + 1}: ${value} м`}>{value}</button> : value}
-                    {!imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!busy}
+                    {!imageFailed && <button className="layer-link layer-placement-link" disabled={!!placement || !!busy || !!shownPreview}
                       aria-label={`${position ? 'Уточнить' : 'Указать'} подошву слоя ${index + 1} на чертеже`}
                       onClick={() => { setHighlighted(undefined); setPlacement({ number: selected.number, index, elevation }); }}>
                       {position ? 'Уточнить точку' : 'Указать на чертеже'}
@@ -475,26 +587,29 @@ function App() {
                      <td>{layer.description.trim() ? <>{layer.description}{automatic && <small className="rock-source">По штриховке</small>}</>
                        : <Missing field={`литология слоя ${index + 1}`} />}</td></tr>;
                  })}</tbody></table> : <p className="missing-text">Добавьте слой и заполните отметку подошвы и литологию.</p>}
-                  <div className="intervals">{([[thresholds[0], selected.uranium_001], [thresholds[1], selected.uranium_below_001]] as const).map(([label, interval]) => <div key={label}>
+                  {selectedIsPreview ? <p className="table-warning">Оруднение: итоговая проверка ещё выполняется.</p>
+                    : <div className="intervals">{([[thresholds[0], selected.uranium_001], [thresholds[1], selected.uranium_below_001]] as const).map(([label, interval]) => <div key={label}>
                    Оруднение {label}: {!hasBounds(interval) ? <b>—</b> : <b>
                      {interval.top === null ? <Missing field={`верхняя граница оруднения ${label}`} /> : meters(interval.top)}
                      {' — '}{interval.bottom === null ? <Missing field={`нижняя граница оруднения ${label}`} /> : meters(interval.bottom)} м от устья
                    </b>}
-                 </div>)}</div>
+                  </div>)}</div>}
                </div></section>}
            </> : <div className="empty table-empty"><strong>{busy || 'Таблица пока пуста'}</strong><p>{busy === recognizing
-             ? 'После обработки проверьте предложенные отметки по чертежу.'
+              ? 'Готовые скважины будут появляться здесь по мере обработки.'
               : 'Запустите поиск скважин и слоёв на этом изображении или добавьте скважину вручную.'}</p>
               {canExtract && <button className="primary" disabled={!!busy || imageFailed} onClick={process}><Icon name="scan" />Распознать разрез</button>}</div>}
            <div className="panel-foot data-foot"><span>Отметки в метрах</span>
               {rows.length > 0 && canExtract && <button className="quiet" disabled={!!busy || imageFailed || !!placement} onClick={process}>Распознать разрез</button>}
-             <button className="export" onClick={() => download()} disabled={!rows.length || !!busy}><Icon name="download" />Скачать XLSX</button></div>
+              <button className="export" onClick={() => download()} disabled={!rows.length || !!busy || !!shownPreview}><Icon name="download" />Скачать XLSX</button></div>
           </>}
         </section>
        </div>}
       <div className="status-row">
         <div className={error && !editing ? 'status error' : 'status'} role="status">
-          {cancelPending ? extractionStages.cancelling : extraction ? extractionStages[extraction.stage] || busy : busy || (!editing && error) || notice}
+          {cancelPending ? extractionStages.cancelling : extraction
+            ? <>{extractionStages[extraction.stage] || busy}{extraction.completed_wells > 0 && <> Готово скважин: {extraction.completed_wells}.</>}</>
+            : busy || (!editing && error) || notice}
         </div>
         {extraction && <button className="quiet" disabled={cancelPending} onClick={cancelRecognition}>Отменить</button>}
       </div>
