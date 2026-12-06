@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent, t
 import { createRoot } from 'react-dom/client';
 import { Brand, Footer, RosatomMenu } from './Brand';
 import { Legend } from './Legend';
+import { ManualHorizontalScale } from './ManualHorizontalScale';
 import { SectionImage, type OverlayLink, type TraceMode } from './SectionImage';
 import { demoTrace, isLens, projectTrace, resolveTrace, type SectionTrace } from './three/sectionTraces';
 import type { FocusTarget, Geometry, LayerPlacement } from './GeometryOverlay';
@@ -81,7 +82,7 @@ function App() {
   const [zoom, setZoom] = useState(1);
   const [imageFailed, setImageFailed] = useState(false);
   const [geometryResult, setGeometryResult] = useState<GeometryResult>();
-  const [layerPointVersion, setLayerPointVersion] = useState(0);
+  const [geometryRevision, setGeometryRevision] = useState(0);
   const [hoveredWell, setHoveredWell] = useState<string>();
   const [highlighted, setHighlighted] = useState<FocusTarget & { tick: number }>();
   const focusSequence = useRef(0);
@@ -117,7 +118,7 @@ function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const sourcePane = useRef<HTMLDivElement>(null);
   const currentGeometry = geometryResult && geometryResult.project === project &&
-    geometryResult.page === page && geometryResult.revision === layerPointVersion ? geometryResult : undefined;
+    geometryResult.page === page && geometryResult.revision === geometryRevision ? geometryResult : undefined;
   const geometry = currentGeometry?.value ?? null;
   const rows = project?.table.boreholes ?? [];
   const thresholds: [string, string] = project?.ore_legend === 'annex-66'
@@ -309,13 +310,13 @@ function App() {
     const controller = new AbortController();
     request<Geometry | null>(`/api/projects/${project.id}/geometry?page=${page}`, { signal: controller.signal })
       .then(value => {
-        if (!controller.signal.aborted) setGeometryResult({ project, page, revision: layerPointVersion, value, failed: false });
+        if (!controller.signal.aborted) setGeometryResult({ project, page, revision: geometryRevision, value, failed: false });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setGeometryResult({ project, page, revision: layerPointVersion, value: null, failed: true });
+        if (!controller.signal.aborted) setGeometryResult({ project, page, revision: geometryRevision, value: null, failed: true });
       });
     return () => controller.abort();
-  }, [project, page, layerPointVersion]);
+  }, [project, page, geometryRevision]);
 
   useEffect(() => {
     setReview([]);
@@ -686,15 +687,20 @@ function App() {
                   sceneModel.needsPageGeometry ? 'Проверьте, определены ли скважины на этой странице.' : 'Заполните отметки устьев и слоёв в таблице.'}</p>
                 <button type="button" onClick={() => chooseView('source')}>К исходнику</button>
               </div> : <Suspense fallback={<div className="empty three-empty" role="status"><strong>Открываем 3D-разрез…</strong></div>}>
-                <BoreholeScene key={`${project.id}:${page}`} model={sceneModel} visibleWellNumbers={visibleWellNumbers}
+                <BoreholeScene key={`${project.id}:${page}`} model={sceneModel} profileReference={geometry?.profile_reference}
+                  visibleWellNumbers={visibleWellNumbers}
                   visibleGroups={visibleGroups} selection={sceneSelection} onSelect={selectScene}
                   traces={projectedTraces} onTraceSelect={locateTrace} activeTrace={activeTrace}
                   activeLink={activeLink} onLinkSelect={focusLink} />
               </Suspense>}
           </div>}
-          {(comparing || !isThree) && <div className="source-pane" ref={sourcePane}>{imageUrl && !imageFailed ? <SectionImage key={`${project.id}:${page}:${traceEdit?.id ?? ''}`} src={imageUrl} page={page} projectId={project.id}
+          {(comparing || !isThree) && <div className="source-pane" ref={sourcePane}>{imageUrl && !imageFailed ? <>
+            {!project.demo && <ManualHorizontalScale key={`${project.id}:${page}`} projectId={project.id} page={page}
+              disabled={!!busy || !!placement || !!traceMode} onChange={() => setGeometryRevision(value => value + 1)} />}
+            <SectionImage key={`${project.id}:${page}:${traceEdit?.id ?? ''}`} src={imageUrl} page={page} projectId={project.id}
+            showCoordinates={!project.demo}
             zoom={zoom} failed={() => { setImageFailed(true); setPlacement(undefined); }}
-            onSaved={() => setLayerPointVersion(value => value + 1)} geometry={geometry}
+            onSaved={() => setGeometryRevision(value => value + 1)} geometry={geometry}
             selected={hoveredWell ?? (isThree ? sceneSelection?.number : selected?.number)}
             placement={placement} stopPlacement={() => setPlacement(undefined)}
             traces={comparing && !visibleGroups.has('traces') ? [] : traces} activeTrace={activeTrace}
@@ -711,7 +717,8 @@ function App() {
               <button title="Увеличить" aria-label="Увеличить" disabled={zoom >= 6} onClick={() => setZoom(Math.min(6, zoom * 1.5))}><Icon name="plus" /></button>
               {comparing && <label className="overlay-slider">Прозрачность наложения <input type="range" min="0" max="1" step=".05"
                 value={overlayOpacity} onChange={event => setOverlayOpacity(Number(event.currentTarget.value))} /></label>}
-            </div>} /> :
+            </div>} />
+          </> :
              <div className="viewer"><div className="empty"><Icon name="image" /><strong>Не удалось открыть страницу</strong><p>Попробуйте выбрать другую страницу или загрузить файл заново.</p></div></div>}</div>}
           </div>
           {(!isThree || project.page_count > 1) && <div className="panel-foot"><span>{isThree ? '' : 'Исходный лист'}</span>{project.page_count > 1 && <div className="pager">
