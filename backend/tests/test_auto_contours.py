@@ -43,20 +43,36 @@ class AutomaticContourTest(unittest.TestCase):
 
     def test_rejects_sheet_furniture_open_contours_and_colored_lines(self):
         image = np.full((600, 900, 3), 255, dtype=np.uint8)
-        lens(image, (310, 120), size=(75, 15), stop=300)
+        lens(image, (310, 120), size=(75, 15), stop=300, fill=(255, 255, 255))
         lens(image, (310, 180), size=(85, 16), fill=(255, 255, 255))
         lens(image, (310, 237), size=(105, 3), fill=(255, 75, 75))
         lens(image, (310, 345), size=(75, 14))
-        cv2.ellipse(image, (310, 285), (85, 12), 0, 0, 360, (255, 160, 38), -1)
+        cv2.putText(image, 'LOG 23', (220, 292), cv2.FONT_HERSHEY_SIMPLEX, 1, (240, 160, 87), 4, cv2.LINE_AA)
         cv2.ellipse(image, (565, 235), (75, 18), 0, 0, 360, (50, 50, 50), 11)
         cv2.rectangle(image, (200, 425), (460, 466), (175, 198, 180), -1)
         cv2.rectangle(image, (200, 425), (460, 466), (60, 60, 60), 2)
         cv2.line(image, (360, 425), (360, 466), (60, 60, 60), 2)
         cv2.polylines(image, [np.array([[600, 115], [606, 140], [580, 150], [622, 155],
                                        [609, 170], [610, 190], [628, 195], [611, 210]])],
-                      False, (188, 50, 56), 3)
+                      False, (240, 145, 145), 4)
+        cv2.polylines(image, [np.array([[470, 372], [502, 369], [535, 372], [564, 367],
+                                       [605, 368], [633, 365], [670, 367]])],
+                      False, (240, 145, 145), 5)
         lens(image, (794, 434), size=(65, 16))
         self.assertEqual(detect_auto_traces(image, axes(), [(278, 334, 330, 355)]), [])
+
+    def test_extracts_fill_between_two_backgrounds_across_a_thin_well_axis(self):
+        image = np.full((600, 900, 3), 255, dtype=np.uint8)
+        image[265:] = (232, 241, 238)
+        cv2.ellipse(image, (350, 260), (99, 19), 4, 0, 360, (219, 199, 250), -1)
+        cv2.line(image, (346, 180), (346, 360), (50, 50, 50), 3)
+        trace, = detect_auto_traces(image, axes())
+        self.assertAlmostEqual(trace.roof[0].x, 251, delta=3)
+        self.assertAlmostEqual(trace.roof[-1].x, 449, delta=3)
+        self.assertEqual(trace.roof[0], trace.base[0])
+        self.assertEqual(trace.roof[-1], trace.base[-1])
+        self.assertAlmostEqual(trace.roof[len(trace.roof) // 2].y, 241, delta=3)
+        self.assertAlmostEqual(trace.base[len(trace.base) // 2].y, 279, delta=3)
 
     def test_geometry_reads_optional_evidence_and_preserves_manual_review(self):
         with TemporaryDirectory() as folder, patch.object(store, 'PROJECTS_DIR', Path(folder)):
