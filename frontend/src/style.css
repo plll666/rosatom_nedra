@@ -162,6 +162,8 @@ header { background: #fbfbf8; }
 .file-actions { display: grid; gap: 6px; }
 .auto-lithology { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .8rem; }
 .auto-lithology input { margin: 0; accent-color: var(--accent); }
+.lithology-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: .8rem; }
+.lithology-legend select { min-width: 0; max-width: 100%; }
 .open-drawing small { color: var(--muted); font-size: .8rem; }
 
 .workspace {

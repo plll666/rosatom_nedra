@@ -186,6 +186,12 @@ def merge_profile_contacts(rgb, local_contacts, profile_contacts, rejected=None)
         duplicate=next((c for c in output if contact_is_selected(c) and
             (abs(c['point_px'][1]-candidate['point_px'][1])<=3 or same_stroke(c,candidate,gray))),None)
         if duplicate is not None:
+            # A suppressed point is still independent provenance for the kept
+            # contact. Do not discard the measured contour needed downstream.
+            ids = duplicate.setdefault('supporting_chain_ids', [])
+            for key in [duplicate.get('chain_id'), candidate.get('chain_id')]:
+                if key is not None and key not in ids:
+                    ids.append(key)
             if rejected is not None:
                 rejected.append(dict(reason='duplicate_profile_stroke',detector='directional_stroke_graph',
                                      point_px=candidate['point_px'],kept_point_px=duplicate['point_px'],

@@ -225,7 +225,7 @@ def build_layers(well, contacts, calibration, markers_complete):
     return layers
 
 
-def sample_layer_patches(rgb, well, layer, contacts=(), roi=None):
+def sample_layer_patches_legacy(rgb, well, layer, contacts=(), roi=None):
     """Select inset patches and masks on both sides, avoiding the axis/curves.
 
     Bounding boxes alone do not prove the patch is within a sloping layer.
@@ -263,4 +263,84 @@ def sample_layer_patches(rgb, well, layer, contacts=(), roi=None):
         valid=((~colored)&within).astype(np.uint8)*255
         patches.append({'key':key,'side':side,'bbox':[xa,ya,xb,yb],'image_rgb':patch,'valid_mask':valid,
                         'valid_fraction':float(np.mean(valid>0))})
+    return patches
+
+
+def boundary_y(contact, xs, anchor):
+    """Follow a measured monotonic path, using side tangents only as fallback."""
+    path = contact.get('boundary_path_px') or contact.get('trace', {}).get('path_px')
+    if path:
+        points = np.asarray(path, dtype=float)
+        points = points[np.argsort(points[:, 0])]
+        ys = np.interp(xs, points[:, 0], points[:, 1])
+        supported = (xs >= points[0, 0]) & (xs <= points[-1, 0])
+    else:
+        ys = np.full(np.shape(xs), anchor[1], dtype=float)
+        supported = np.zeros(np.shape(xs), dtype=bool)
+    segments = contact.get('segments', [])
+    for side, condition in [('L', xs < anchor[0]), ('R', xs >= anchor[0])]:
+        slopes = [segment['slope'] for segment in segments if segment.get('side') == side and 'slope' in segment]
+        if not slopes:
+            slopes = [segment['slope'] for segment in segments if 'slope' in segment]
+        fallback = anchor[1] + (float(np.median(slopes)) if slopes else 0.) * (xs-anchor[0])
+        ys = np.where(condition & ~supported, fallback, ys)
+    return ys
+
+
+def sample_layer_patches(rgb, well, layer, contacts=(), roi=None, *, adaptive=True):
+    """Take native-scale, disjoint windows following both actual boundary paths.
+
+    Thin windows are not stretched: DINO tiling pads them on a white canvas.
+    No sample is created without enough valid pixels and visible neutral ink.
+    """
+    if not adaptive:
+        return sample_layer_patches_legacy(rgb, well, layer, contacts, roi)
+    top, bottom = layer['top_point_px'], layer['bottom_point_px']
+    if top is None or bottom is None or bottom[1]-top[1] < 7:
+        return []
+    height, width = rgb.shape[:2]
+    roi = [0, 0, width, height] if roi is None else roi
+    x = (top[0]+bottom[0])/2
+    def contact_at(point):
+        choices = [c for c in contacts if contact_is_selected(c) and abs(c['point_px'][1]-point[1]) < 2]
+        return choices[0] if choices else {}
+    upper, lower = contact_at(top), contact_at(bottom)
+    # The inner gap avoids the shaft, numbers and borehole symbols. Farther
+    # windows are spatially separate backup samples, never enlarged copies.
+    windows = [('L-near', 'L', x-147, x-35), ('R-near', 'R', x+35, x+147),
+               ('L-far', 'L', x-315, x-147), ('R-far', 'R', x+147, x+315)]
+    patches = []
+    for key, side, start, end in windows:
+        xa, xb = max(0, roi[0], int(start)), min(width, roi[2], int(end))
+        if xb-xa < 50:
+            continue
+        xs = np.arange(xa, xb, dtype=float)
+        top_y, bottom_y = boundary_y(upper, xs, top), boundary_y(lower, xs, bottom)
+        thickness = bottom_y-top_y
+        margin = np.clip(.12*thickness, 2., 8.)
+        usable = thickness-2*margin
+        viable = usable >= 3
+        if np.count_nonzero(viable) < 40:
+            continue
+        center = (top_y+bottom_y)/2
+        half = np.minimum(90., np.maximum(0., usable/2))
+        lo, hi = np.maximum(top_y+margin, center-half), np.minimum(bottom_y-margin, center+half)
+        ya = max(0, roi[1], int(np.floor(np.min(lo[viable]))))
+        yb = min(height, roi[3], int(np.ceil(np.max(hi[viable])))+1)
+        if yb <= ya:
+            continue
+        image = rgb[ya:yb, xa:xb]
+        yy = np.arange(ya, yb)[:, None]
+        within = (yy > lo[None, :]) & (yy < hi[None, :]) & viable[None, :]
+        neutral = np.ptp(image.astype(np.int16), axis=2) <= 62
+        valid = within & neutral
+        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+        ink = valid & (gray < 213)
+        if valid.sum() < 250 or ink.sum() < 12:
+            continue
+        patches.append(dict(key=key, side=side, bbox=[xa, ya, xb, yb], image_rgb=image,
+            valid_mask=valid.astype(np.uint8)*255, valid_fraction=float(valid.mean()),
+            valid_area_px=int(valid.sum()), ink_pixels=int(ink.sum()),
+            neutral_purity=float(valid.sum()/max(1, within.sum())),
+            sampling='adaptive_boundary_following', margin_px=float(np.median(margin[viable]))))
     return patches

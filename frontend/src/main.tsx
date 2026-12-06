@@ -13,6 +13,7 @@ type Well = { number: string; mouth_elevation: number | null; water_elevation: n
 type Table = { boreholes: Well[] };
 type WellField = 'number' | 'mouth' | 'water' | 'layerCount';
 type OreLegend = 'annex-10' | 'annex-66';
+type LithologyLegend = '' | 'appendix-10' | 'appendix-23' | 'appendix-66';
 type Area = [number, number, number, number];
 type Drawing = { source_page: number; area: Area | null };
 type Project = { id: string; file_name: string; image_url: string; page_count: number; demo: boolean; table: Table;
@@ -89,6 +90,7 @@ function App() {
   const [showLegend, setShowLegend] = useState(false);
   const [showCrop, setShowCrop] = useState(false);
   const [autoLithology, setAutoLithology] = useState(true);
+  const [lithologyLegend, setLithologyLegend] = useState<LithologyLegend>('appendix-23');
   const [busy, setBusy] = useState('');
   const [extraction, setExtraction] = useState<Extraction>();
   const [cancelPending, setCancelPending] = useState(false);
@@ -199,6 +201,7 @@ function App() {
   async function recognize(drawing: Project, sheet: number) {
     const endpoint = `/api/projects/${drawing.id}/extract`;
     const params = new URLSearchParams({ page: String(sheet), auto_lithology: String(autoLithology) });
+    if (lithologyLegend) params.set('lithology_legend', lithologyLegend);
     try {
       let job = await request<Extraction>(`${endpoint}?${params}`, { method: 'POST' });
       setExtraction(job);
@@ -348,6 +351,13 @@ function App() {
     </div>
     <label className="auto-lithology"><input type="checkbox" checked={autoLithology} disabled={!!busy || !!editing || !!placement}
       onChange={event => setAutoLithology(event.target.checked)} />Заполнять литологию по штриховке</label>
+    <label className="lithology-legend">Легенда пород <select value={lithologyLegend} disabled={!!busy || !!editing || !!placement}
+      onChange={event => setLithologyLegend(event.target.value as LithologyLegend)}>
+      <option value="appendix-23">Приложение 23</option>
+      <option value="appendix-10">Приложение 10</option>
+      <option value="appendix-66">Приложение 66</option>
+      <option value="">Авто · приложения 10 и 66</option>
+    </select></label>
   </div>;
 
   return <>

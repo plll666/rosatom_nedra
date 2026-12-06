@@ -76,7 +76,7 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
     with Image.open(image_path) as image:
         rgb = np.asarray(image.convert('RGB'))
     report_progress('labels')
-    engine = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, max_side_len=2000)
+    engine = RapidOCR(text_score=.1, use_cls=False, intra_op_num_threads=2, inter_op_num_threads=1, max_side_len=2000)
     catalog = load_catalog(RESOURCE_DIR / 'legends' / legend_id / 'catalog.json') if legend_id and auto_lithology else None
     cascade = None
 
@@ -84,13 +84,14 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
         nonlocal cascade
         report_progress('lithology')
         if cascade is None:
-            from section_engine.lithology_cascade import LithologyCascade
-            cascade = LithologyCascade(os.environ.get('DINO_MODEL_DIR', '/srv/models/dinov2-small'))
+            from section_engine.refined_lithology import RefinedLithology
+            cascade = RefinedLithology(os.environ.get('DINO_MODEL_DIR', '/srv/models/dinov2-small'))
         return cascade.classify_layer(image, well, layer, patches, selected_catalog)
 
     report_progress('layers')
     result, diagnostics = extract_document(rgb, engine, catalog=catalog,
-        legend_id=legend_id if catalog else None, contact_method='profile_dotted', layer_classifier=classify)
+        legend_id=legend_id if catalog else None, contact_method='profile_dotted', layer_classifier=classify,
+        merge_strokes=True)
     failed = [item for item in diagnostics if item.get('reason') == 'extraction_error']
     if failed:
         raise ValueError('Ошибка CV в одном из профилей: ' + str(failed[0].get('error', '')))

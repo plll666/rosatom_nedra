@@ -119,6 +119,56 @@ def test_worker_passes_selected_legend_and_classifier(tmp_path, monkeypatch):
     evidence = cv_worker.run(image, legend_id='appendix-23')
     assert calls['legend_id'] == 'appendix-23'
     assert calls['contact_method'] == 'profile_dotted'
+    assert calls['merge_strokes'] is True
     assert evidence['lithology_legend'] == 'appendix-23'
     cv_worker.run(image, legend_id='appendix-23', auto_lithology=False)
     assert calls['catalog'] is None and calls['legend_id'] is None
+
+
+def test_pdf_tables_remain_separate_with_the_new_cv(tmp_path, monkeypatch):
+    import pymupdf
+    from fastapi.testclient import TestClient
+    from backend.app import main, store
+    from backend.app.models import LogEntry
+
+    monkeypatch.setattr(store, 'PROJECTS_DIR', tmp_path / 'projects')
+    monkeypatch.setattr(store, 'UPLOAD_DIR', tmp_path / 'uploads')
+    monkeypatch.setattr(main, 'UPLOAD_DIR', tmp_path / 'uploads')
+    store.PROJECTS_DIR.mkdir()
+    store.UPLOAD_DIR.mkdir()
+    descriptions = iter(['Первый разрез', 'Второй разрез'])
+
+    def extract(image, **kwargs):
+        assert kwargs['lithology_legend'] == 'appendix-23'
+        source = result()
+        source['wells'][0]['layers'][0]['lithology_description']['value'] = next(descriptions)
+        evidence = project_result(source, 300, 300)
+        return TableData.model_validate(evidence['table']), [LogEntry(time='12:00', text='CV')], evidence
+
+    monkeypatch.setattr(main, 'run_with_evidence', extract)
+    with pymupdf.open() as pdf:
+        pdf.new_page(width=300, height=300)
+        pdf.new_page(width=300, height=300)
+        document = pdf.tobytes()
+    with TestClient(main.app) as client:
+        uploaded = client.post('/api/projects', files={'file': ('sections.pdf', document, 'application/pdf')})
+        assert uploaded.status_code == 200, uploaded.text
+        endpoint = '/api/projects/' + uploaded.json()['id']
+        for page in (1, 2):
+            response = client.post(endpoint + f'/extract?page={page}&lithology_legend=appendix-23')
+            assert response.status_code == 202, response.text
+            job = response.json()['id']
+            deadline = time.monotonic()+5
+            while True:
+                status = client.get(endpoint + '/extract/' + job).json()
+                if status['state'] not in ('queued', 'running'):
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            assert status['state'] == 'done', status
+        for page, description in ((1, 'Первый разрез'), (2, 'Второй разрез')):
+            project = client.get(endpoint + f'?page={page}').json()
+            assert project['table']['boreholes'][0]['layers'][0]['description'] == description
+            exported = client.post(endpoint + f'/export?page={page}')
+            assert exported.status_code == 200, exported.text
+            assert read_workbook(io.BytesIO(exported.content)).boreholes[0].layers[0].description == description
