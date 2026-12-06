@@ -59,8 +59,13 @@ class ReferenceLineTests(unittest.TestCase):
         roi=[0,0,1000,300]
         self.assertEqual(find_reference_lines(image,roi,[]),[])
         self.assertEqual(find_reference_lines(image,roi,[{'text':'Пески','bbox':[0,120,100,149]}]),[])
-        lines=find_reference_lines(image,roi,[{'text':'Fop.1100m','bbox':[0,120,100,149]}])
-        self.assertEqual(len(lines),1)
-        self.assertAlmostEqual(lines[0]['y_px'],150,delta=1)
+        for text in ('Fop.1100m','rop.1100m','Гор. 950 м'):
+            with self.subTest(text=text):
+                label={'text':text,'bbox':[0,120,100,149]}
+                lines=find_reference_lines(image,roi,[label])
+                self.assertEqual(len(lines),1)
+                self.assertAlmostEqual(lines[0]['y_px'],150,delta=1)
+                self.assertEqual(find_reference_lines(np.full_like(image,255),roi,[label]),[])
+                self.assertEqual(find_reference_lines(image,roi,[dict(label,bbox=[0,10,100,39])]),[])
 
 if __name__=='__main__':unittest.main()

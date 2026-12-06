@@ -144,7 +144,7 @@ def find_reference_lines(rgb, roi, records):
     output=[]
     for record in records:
         text=record['text'].lower().replace('о','o').replace('р','p')
-        if not re.search(r'[гfg]op[.\s]*\d{3,4}',text):continue
+        if not re.search(r'[гfgr]op[.\s]*\d{3,4}',text):continue
         box=record['bbox']
         for group in groups:
             y=float(np.median(group))
