@@ -1,0 +1,54 @@
+.hydro-ore {
+  border-block-start: 1px solid var(--line);
+  padding: 8px 10px 10px;
+  color: var(--muted);
+  font-size: .78rem;
+}
+
+.hydro-ore h4 {
+  margin: 0 0 4px;
+  color: var(--navy);
+  font-size: .83rem;
+}
+
+.hydro-ore h4:not(:first-child) { margin-top: 9px; }
+
+.hydro-ore dl { margin: 0; }
+
+.hydro-ore dl > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-block: 2px;
+}
+
+.hydro-ore dd {
+  margin: 0;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.hydro-ore__warning, .hydro-ore__warning dd { color: #8a4a2f; }
+
+.hydro-ore__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+}
+
+.hydro-ore__links button { font-size: inherit; }
+
+.hydro-ore p, .layers-body .hydro-ore p { margin: 3px 0 6px; padding: 0; }
+
+.hydro-ore th, .hydro-ore td {
+  padding: 4px 5px;
+  vertical-align: top;
+}
+
+.hydro-ore td, .layers-body .hydro-ore td:nth-child(2) { white-space: normal; }
+
+.hydro-ore__review {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+}

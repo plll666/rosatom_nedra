@@ -7,17 +7,20 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stdout
 import json
+from math import ceil, floor
 import os
 from pathlib import Path
 import sys
 from time import perf_counter
 
+import cv2
 import numpy as np
 from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
 from section_engine.lithology import load_catalog
 from section_engine.profiles import extract_document
+from .auto_contours import detect_auto_traces
 from .evaluation.annotation import AnnotatedWell
 from .models import Borehole, Layer, TableData
 from .ocr_worker import read_labels, report_progress
@@ -101,19 +104,41 @@ def run(image_path: Path, *, legend_id: str | None = None, auto_lithology=True,
         evidence['layer_proposals'] = {}
         for anchor in evidence['anchors']:
             anchor['layers'], anchor['table_layers'] = [], {}
+    anchors = [AnnotatedWell.model_validate(item) for item in evidence['anchors']]
     # Preserve the current backend's explicit ore legend semantics (10/66).
     # Its thresholds differ; do not map the engine's fixed 0.01% classes to 66.
     if ore_legend:
         report_progress('ore')
         labels = read_labels(rgb, engine)
         table = TableData.model_validate(evidence['table'])
-        anchors = [AnnotatedWell.model_validate(item) for item in evidence['anchors']]
         units = {str(well['number']['value']): max(8, round(
             (well['number']['evidence'][0]['bbox'][3] - well['number']['evidence'][0]['bbox'][1])))
                  for well in result['wells']}
         evidence['ore_proposals'] = extract_ore(rgb, labels, table, anchors, units, ore_legend)
         evidence['table'] = table.model_dump()
+    contour_started = perf_counter()
+    try:
+        # The engine's OCR boxes and projected anchors already use original raster coordinates.
+        label_boxes = []
+        for diagnostic in diagnostics:
+            for field in ('headers', 'footers', 'water_records'):
+                for label in diagnostic.get(field, []):
+                    left, top, right, bottom = label['bbox']
+                    label_boxes.append((floor(left), floor(top), ceil(right), ceil(bottom)))
+        profile_by_number = {str(well['number']['value']): well.get('profile_id') for well in result['wells']}
+        anchors_by_profile: dict[str | None, list[AnnotatedWell]] = {}
+        for anchor in anchors:
+            anchors_by_profile.setdefault(profile_by_number[anchor.number], []).append(anchor)
+        traces = {}
+        for profile_anchors in anchors_by_profile.values():
+            for trace in detect_auto_traces(rgb, profile_anchors, label_boxes):
+                traces[trace.id] = trace.model_dump(mode='json')
+        auto_traces = list(traces.values())
+    except cv2.error as error:
+        print(f'Contour detection failed: {error}', file=sys.stderr)
+        auto_traces = None
     evidence.update(engine_diagnostics=diagnostics, ore_legend=ore_legend,
+                    auto_traces=auto_traces, auto_trace_seconds=round(perf_counter() - contour_started, 4),
                     lithology_legend=legend_id if catalog else None,
                     passes=[dict(source='section_engine/profile_dotted', labels=len(result['wells']),
                                  seconds=round(perf_counter()-started, 3))])

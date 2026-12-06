@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -34,9 +35,12 @@ from .config import (
 )
 from .legend import LITHOLOGIES, SOURCES, SYMBOLS, UNRESOLVED_DEMO_NAMES
 from .evaluation.annotation import AnnotatedWell, Annotation, TableLayerPoint
-from .evaluation.geometry import check_geometry, summarize_geometry
+from .evaluation.geometry import SheetDatum, check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
-from .geometry import LithologySuggestion, PageGeometry, annotation_from_ocr, calibrate
+from .geometry import (
+    AutoTrace, HorizontalScale, HorizontalScaleInput, LithologySuggestion, PageGeometry, annotation_from_ocr,
+    build_profile_reference, calibrate,
+)
 from .export_xlsx import export_to_bytes, read_workbook
 from .models import Borehole, LogEntry, OreLegend, ProcessResult, ProjectInfo, TableData
 from .ore import ore_labels
@@ -52,6 +56,7 @@ EXTRACTION_LOCK = Lock()
 EXTRACTION_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='section-ocr')
 LOGGER = logging.getLogger(__name__)
 SAMPLE_DIR = Path(__file__).with_name("sample")
+SAMPLE_IMAGE = "Разрез_1.jpg"
 MAX_UPLOAD = 320 * 1024 * 1024
 IMAGE_FORMATS = {"PNG", "JPEG", "TIFF", "BMP"}
 
@@ -153,7 +158,7 @@ def create_project(file: UploadFile = File(...)) -> ProjectInfo:
 
 @app.post("/api/sample", response_model=ProjectInfo)
 def open_sample() -> ProjectInfo:
-    project = ProjectInfo(id=store.new_id(), file_name="Разрез_1.jpg", image_url="/api/sample/image",
+    project = ProjectInfo(id=store.new_id(), file_name=SAMPLE_IMAGE, image_url="/api/sample/image",
                           table=read_workbook(SAMPLE_DIR / "Разрез_1.xlsx"), demo=True)
     store.save_project(project)
     return project
@@ -161,7 +166,7 @@ def open_sample() -> ProjectInfo:
 
 @app.get("/api/sample/image")
 def sample_image() -> FileResponse:
-    return FileResponse(SAMPLE_DIR / "Разрез_1.jpg", media_type="image/jpeg")
+    return FileResponse(SAMPLE_DIR / SAMPLE_IMAGE, media_type="image/jpeg")
 
 
 @app.get("/api/projects/{project_id}/pages/{page}")
@@ -195,7 +200,7 @@ def page_image(project: ProjectInfo, page: int) -> Path:
     if page > 1:
         return Path(get_page(project.id, page).path)
     if project.demo:
-        return SAMPLE_DIR / "Разрез_1.jpg"
+        return SAMPLE_DIR / SAMPLE_IMAGE
     return UPLOAD_DIR / Path(project.image_url).name
 
 
@@ -232,6 +237,78 @@ def get_review(project_id: str, page: int = 1) -> dict:
     return {'issues': issues}
 
 
+def sample_horizontal_scale(project: ProjectInfo, page: int, annotation: Annotation) -> HorizontalScale | None:
+    if not project.demo or page != 1 or annotation.page != page:
+        return None
+    try:
+        raster = page_image(project, page)
+        manifest = json.loads((SAMPLE_DIR / 'manifest.json').read_text(encoding='utf-8'))
+        matches = [sheet for group in manifest['directories'] for sheet in group['sheets']
+                   if (SAMPLE_DIR / group['path'] / sheet['image']).resolve() == raster.resolve()
+                   and sheet.get('page', 1) == page]
+        if len(matches) != 1:
+            return None
+        datum = SheetDatum.model_validate(matches[0]['datum'])
+        size = (datum.width, datum.height)
+        if size != (annotation.width, annotation.height):
+            return None
+        with Image.open(raster) as image:
+            if image.format != 'JPEG' or image.size != size or image.getexif().get(274, 1) != 1:
+                return None
+        # Масштаб вдоль разреза берём по печатной линейке.
+        scale = datum.m_per_px
+        if not (math.isfinite(scale) and scale > 0 and math.isfinite(scale * datum.width)):
+            return None
+        return HorizontalScale(start_x_px=datum.scale_start_x, end_x_px=datum.scale_end_x,
+                               length_m=datum.scale_length_m, m_per_px=scale)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, Image.DecompressionBombError) as error:
+        LOGGER.warning('Не удалось проверить линейку учебного разреза: %s', error)
+        return None
+
+
+def manual_scale_project(project_id: str, page: int) -> ProjectInfo:
+    project = get_project(project_id)
+    if not 1 <= page <= project.page_count:
+        raise HTTPException(404, 'Страница не найдена')
+    if project.demo:
+        raise HTTPException(409, 'Масштаб учебного листа берётся из манифеста')
+    return project
+
+
+@app.get('/api/projects/{project_id}/horizontal-scale', response_model=HorizontalScale | None)
+def get_horizontal_scale(project_id: str, page: int = 1) -> HorizontalScale | None:
+    return store.load_horizontal_scale(manual_scale_project(project_id, page), page)
+
+
+@app.put('/api/projects/{project_id}/horizontal-scale', response_model=HorizontalScale)
+def save_horizontal_scale(project_id: str, payload: HorizontalScaleInput, page: int = 1) -> HorizontalScale:
+    project = manual_scale_project(project_id, page)
+    x1, x2, length = payload.start_x_px, payload.end_x_px, payload.length_m
+    if not all(map(math.isfinite, (x1, x2))) or x1 == x2:
+        raise HTTPException(422, 'Укажите две разные координаты X в пикселях листа')
+    if not math.isfinite(length) or length <= 0:
+        raise HTTPException(422, 'Укажите положительную длину отрезка в метрах')
+    start, end = sorted((x1, x2))
+    try:
+        with Image.open(page_image(project, page)) as image:
+            width = image.width
+    except OSError as error:
+        raise HTTPException(409, 'Не удалось прочитать изображение листа') from error
+    if not 0 <= start < end < width:
+        raise HTTPException(422, f'Координаты X должны быть от 0 до ширины листа ({width} px), правая граница исключена')
+    scale = length / (end - start)
+    if not (math.isfinite(scale * width) and scale > 0):
+        raise HTTPException(422, 'Не удалось вычислить масштаб по этим значениям')
+    result = HorizontalScale(source='manual', start_x_px=start, end_x_px=end, length_m=length, m_per_px=scale)
+    store.write_json(store.horizontal_scale_path(project, page), result.model_dump_json(indent=2))
+    return result
+
+
+@app.delete('/api/projects/{project_id}/horizontal-scale')
+def delete_horizontal_scale(project_id: str, page: int = 1) -> None:
+    store.horizontal_scale_path(manual_scale_project(project_id, page), page).unlink(missing_ok=True)
+
+
 @app.get('/api/projects/{project_id}/geometry', response_model=PageGeometry | None)
 def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
     project = get_project(project_id)
@@ -241,12 +318,23 @@ def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
     if annotation is None:
         return None
     geometry = calibrate(annotation, project.table)
+    if project.demo:
+        scale = sample_horizontal_scale(project, page, annotation)
+    else:
+        scale = store.load_horizontal_scale(project, page)
+        if scale and (scale.end_x_px >= annotation.width or not math.isfinite(scale.m_per_px * annotation.width)):
+            scale = None
+    geometry.profile_reference = build_profile_reference(annotation, project.table, geometry, scale)
     if not project.demo and not store.annotations_path(project, page).is_file():
         geometry.source = 'ocr'
     path = store.annotations_path(project, page).with_name(f'geometry-{page}.json')
     evidence_path = path.with_name(f'ocr-{page}.json')
     if evidence_path.is_file():
         evidence = json.loads(evidence_path.read_text(encoding='utf-8'))
+        if (evidence.get('width'), evidence.get('height')) == (annotation.width, annotation.height):
+            traces = evidence.get('auto_traces')
+            if traces is not None:
+                geometry.auto_traces = [AutoTrace.model_validate(trace) for trace in traces]
         for row in project.table.boreholes:
             proposals = evidence.get('layer_proposals', {}).get(row.number, [])
             rankings = {(item.get('top_elevation'), item['elevation']): item

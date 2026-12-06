@@ -1,0 +1,33 @@
+.manual-scale {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: .82rem;
+}
+
+.manual-scale summary {
+  width: fit-content;
+  font-weight: 600;
+  color: var(--navy);
+  cursor: pointer;
+}
+
+.manual-scale p { margin: 6px 0; }
+
+.manual-scale form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.manual-scale label {
+  display: grid;
+  gap: 3px;
+}
+
+.manual-scale input { width: 7em; }
+
+.drawing-coordinate {
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}

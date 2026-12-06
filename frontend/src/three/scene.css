@@ -1,0 +1,142 @@
+.borehole-scene {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
+  color: var(--navy);
+  background: #f1f4f3;
+}
+.borehole-scene__viewport,
+.borehole-scene__viewport canvas,
+.borehole-scene__labels {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.borehole-scene__viewport canvas {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+.borehole-scene__viewport canvas.has-pick { cursor: pointer; }
+.borehole-scene__viewport canvas:active { cursor: grabbing; }
+.borehole-scene__labels {
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.borehole-scene__well-label {
+  position: absolute;
+  inset: 0 auto auto 0;
+  min-height: 0;
+  padding: 3px 6px;
+  border: 1px solid #c8d1cd;
+  border-radius: 3px;
+  background: #fcfdfc;
+  box-shadow: 0 1px 3px #29443c11;
+  color: #28444b;
+  font-size: .78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.borehole-scene__well-label[hidden] { display: none; }
+.borehole-scene__well-label.is-selected {
+  z-index: 1;
+  border-color: #075c73;
+  color: #fff;
+  background: #075c73;
+  box-shadow: 0 0 0 2px #fff, 0 2px 6px #203b4b42;
+}
+.borehole-scene__camera {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  pointer-events: none;
+}
+.borehole-scene__camera button {
+  min-height: 30px;
+  padding: 3px 8px;
+  color: #28464d;
+  border-color: #ccd6d2;
+  background: #fafcfb;
+  font-size: .75rem;
+  pointer-events: auto;
+}
+.borehole-scene__camera button[aria-pressed='true'] {
+  border-color: #6ea2a1;
+  background: #dcede8;
+}
+.borehole-scene__key {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  z-index: 2;
+  padding: 6px 9px;
+  border: 1px solid #d5ddda;
+  border-radius: 3px;
+  background: #f9fbfa;
+  color: #29444b;
+  font-size: .73rem;
+  pointer-events: none;
+}
+.borehole-scene__key ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.borehole-scene__key li { display: flex; align-items: center; gap: 5px; }
+.borehole-scene__key i { width: 18px; border-top: 2px solid currentColor; }
+.borehole-scene__key i.proposed { border-top-style: dashed; }
+.borehole-scene__key i.traced {
+  height: 7px;
+  border: 1px solid currentColor;
+  background: #f3ab42;
+  box-shadow: 0 0 0 1px #fff9e9;
+}
+.borehole-scene__key .borehole-scene__trace-note { margin-left: -2px; }
+.borehole-scene__key small { display: block; color: #546962; font-size: .69rem; }
+.borehole-scene__tooltip {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto auto 0;
+  max-width: min(250px, calc(100% - 12px));
+  padding: 7px 9px;
+  border: 1px solid #c7d6d1;
+  border-radius: 4px;
+  background: #fcfdfc;
+  box-shadow: 0 2px 8px #18342a1f;
+  color: #27434a;
+  font-size: .77rem;
+  line-height: 1.35;
+  white-space: pre-line;
+  pointer-events: none;
+}
+.borehole-scene__message {
+  position: absolute;
+  z-index: 2;
+  inset: 50% auto auto 50%;
+  width: max-content;
+  max-width: min(32rem, calc(100% - 24px));
+  margin: 0;
+  padding: 10px 14px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #d5ddda;
+  border-radius: 4px;
+  background: #fafcfb;
+  font-size: .86rem;
+  text-align: center;
+}
