@@ -45,6 +45,8 @@ export default function BoreholeScene({ model, profileReference, visibleWellNumb
     status !== 'rejected' && visibleWellNumbers.has(leftWell.number) && visibleWellNumbers.has(rightWell.number)) : [];
   const manualTraces = visibleGroups.has('traces') && traces.some(item => !item.trace.imageProposal);
   const imageProposals = visibleGroups.has('traces') && traces.some(item => item.trace.imageProposal);
+  const hasOre = model.wells.some(well => visibleWellNumbers.has(well.number) &&
+    ((visibleGroups.has('ore') && well.ore) || (visibleGroups.has('lowOre') && well.lowOre)));
 
   useEffect(() => { dispatch.current = onSelect; }, [onSelect]);
   useEffect(() => { dispatchTrace.current = onTraceSelect; }, [onTraceSelect]);
@@ -123,13 +125,14 @@ export default function BoreholeScene({ model, profileReference, visibleWellNumb
           onClick={() => setAutoRotate(active => !active)}>Автовращение</button>}
       </div>
       <div className="borehole-scene__key" aria-label="Обозначения 3D-разреза">
-        {(visibleCorrelations.length > 0 || manualTraces || imageProposals) && <ul>
+        {(visibleCorrelations.length > 0 || manualTraces || imageProposals || hasOre) && <ul>
           {visibleCorrelations.some(link => !link.status) && <li>
-            <i className="proposed" style={{ color: interpretationColors.proposed }} aria-hidden="true" />Предполагаемая связь
+            <i className="stratum proposed" style={{ color: interpretationColors.proposed }} aria-hidden="true" />Предполагаемый пласт
           </li>}
           {visibleCorrelations.some(link => link.status === 'confirmed') && <li>
-            <i style={{ color: interpretationColors.confirmed }} aria-hidden="true" />Подтверждённая связь
+            <i className="stratum" style={{ color: interpretationColors.confirmed }} aria-hidden="true" />Подтверждённый пласт
           </li>}
+          {hasOre && <li><i className="ore-lens" aria-hidden="true" />Рудные линзы и тела · предположение</li>}
           {manualTraces && <li>
             <i className="traced" style={{ color: interpretationColors.traced }} aria-hidden="true" />Контур с листа
             {traces.some(item => item.base && !item.trace.imageProposal) && <small className="borehole-scene__trace-note">(обводка поверх скважин)</small>}
@@ -139,6 +142,8 @@ export default function BoreholeScene({ model, profileReference, visibleWellNumb
           </li>}
         </ul>}
         <small>{metricLayout ? 'Расстояния вдоль профиля в метрах' : 'Расстояния между скважинами условные'}</small>
+        {visibleCorrelations.length > 0 && <small>Глубина пластов по Z условная · границы по данным скважин</small>}
+        {hasOre && <small>Оруднение: интервалы по таблице; соединение, эллиптическое выклинивание и ширина условные</small>}
         {showCorrelations && !visibleCorrelations.length && hasVisibleWells && <small>Для видимых скважин нет подходящих связей</small>}
       </div>
       {!hasVisibleWells && <p className="borehole-scene__message" role="status">Выберите скважины в фильтре</p>}

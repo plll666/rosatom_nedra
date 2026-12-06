@@ -6,6 +6,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { layerRef, linkKey, type LayerCorrelation, type SceneGroup, type SceneInterval, type SceneModel, type SceneSelection } from './sceneData';
 import type { projectTrace, SectionTrace } from './sectionTraces';
 import type { MetricProfileLayout } from './profileLayout';
+import { buildOreBodies, layerVolume, oreLensVolume, type OreStation, type VolumeMesh } from './sceneVolumes';
 
 export type CameraView = 'fit' | 'front' | 'isometric';
 export type SceneHover = { text: string; x: number; y: number } | null;
@@ -13,6 +14,7 @@ type Pickable = { mesh: THREE.Mesh; selection: SceneSelection; text: string; int
 type SectionObject = THREE.Line | THREE.Mesh;
 type CorrelationMesh = { object: SectionObject; text: string; numbers?: readonly string[]; trace?: SectionTrace;
   link?: LayerCorrelation; key?: string; outlineHalo?: Line2 };
+type OreMesh = { object: THREE.Mesh; contour: THREE.LineLoop; text: string; category: 'ore' | 'lowOre'; stations: OreStation[] };
 type ViewWell = {
   number: string;
   x: number;
@@ -21,8 +23,6 @@ type ViewWell = {
   group: THREE.Group;
   layers: THREE.Group;
   water: THREE.Group;
-  ore: THREE.Group;
-  lowOre: THREE.Group;
   picks: Pickable[];
   label: HTMLButtonElement;
 };
@@ -68,17 +68,33 @@ export function createBoreholeRenderer(
 
   const cylinders = new THREE.CylinderGeometry(1, 1, 1, 30);
   const ring = new THREE.TorusGeometry(1, .075, 8, 40);
-  const stripe = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true, -.14, .28);
+  function volumeGeometry(data: VolumeMesh) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3));
+    geometry.setIndex(data.indices);
+    geometry.computeVertexNormals();
+    return geometry;
+  }
   const shaftMaterial = new THREE.MeshStandardMaterial({ color: 0x7d8e88, roughness: .88 });
   const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x197ea9, roughness: .64 });
-  const oreMaterial = new THREE.MeshStandardMaterial({ color: 0xba4439, roughness: .72 });
-  const lowOreMaterial = new THREE.MeshStandardMaterial({ color: 0x5b8656, roughness: .72 });
+  const oreMaterial = new THREE.MeshStandardMaterial({ color: 0xd45136, emissive: 0x7e2318,
+    emissiveIntensity: .13, roughness: .5, metalness: .08, transparent: true, opacity: .68, depthWrite: false });
+  const lowOreMaterial = new THREE.MeshStandardMaterial({ color: 0x6b9950, roughness: .68,
+    transparent: true, opacity: .42, depthWrite: false });
+  const oreContour = new THREE.LineBasicMaterial({ color: 0x9c3829, transparent: true, opacity: .85, depthWrite: false });
+  const lowOreContour = new THREE.LineBasicMaterial({ color: 0x496f36, transparent: true, opacity: .8, depthWrite: false });
   const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x075c73 });
   const hoverMaterial = new THREE.MeshBasicMaterial({ color: 0x719398 });
   const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
   const materials = new Map<string, THREE.MeshStandardMaterial>();
   const dashedMaterial = new THREE.LineDashedMaterial({ color: interpretationColors.proposed, dashSize: 1.65, gapSize: 1.1 });
   const confirmedMaterial = new THREE.LineBasicMaterial({ color: interpretationColors.confirmed });
+  const proposedVolume = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .91,
+    transparent: true, opacity: .48, depthWrite: false, side: THREE.DoubleSide });
+  const confirmedVolume = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .91,
+    transparent: true, opacity: .78, depthWrite: false, side: THREE.DoubleSide });
+  const selectedVolume = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .82,
+    emissive: 0x0c4860, emissiveIntensity: .24, transparent: true, opacity: .85, depthWrite: false, side: THREE.DoubleSide });
   const selectedLine = new THREE.LineBasicMaterial({ color: 0x034b8c, depthTest: false });
   const selectedDash = new THREE.LineDashedMaterial({ color: 0x034b8c, dashSize: 1.65, gapSize: 1.1, depthTest: false });
   const traceLine = new THREE.LineBasicMaterial({ color: interpretationColors.traced });
@@ -104,6 +120,9 @@ export function createBoreholeRenderer(
   let wells: ViewWell[] = [];
   let isMetric = false;
   let correlations: CorrelationMesh[] = [];
+  let oreBodies: OreMesh[] = [];
+  let oreWells: SceneModel['wells'] = [];
+  let renderPosition = (x: number) => x;
   let selectedTrace: string | undefined;
   let selectedLink: string | undefined;
   let selection: SceneSelection | null = null;
@@ -175,12 +194,56 @@ export function createBoreholeRenderer(
     correlations = [];
   }
 
+  function clearOreBodies() {
+    for (const { object, contour } of oreBodies) {
+      root.remove(object, contour);
+      object.geometry.dispose();
+      contour.geometry.dispose();
+    }
+    oreBodies = [];
+  }
+
+  function refreshOreBodies() {
+    clearOreBodies();
+    const visible = oreWells.map(well => visibleWellNumbers.has(well.number) ? well : { ...well, ore: null, lowOre: null });
+    for (const body of buildOreBodies(visible)) {
+      if (!visibleGroups.has(body.category)) continue;
+      const stations = body.stations.map(station => ({ ...station, x: renderPosition(station.x) }));
+      const firstIndex = oreWells.findIndex(well => well.number === stations[0].number);
+      const lastIndex = oreWells.findIndex(well => well.number === stations[stations.length - 1].number);
+      const previous = oreWells[firstIndex - 1], next = oreWells[lastIndex + 1];
+      const extension = radius * 3.8;
+      const leftExtent = previous ? Math.min(extension, (stations[0].x - renderPosition(previous.x)) * .42) : extension;
+      const rightExtent = next ? Math.min(extension, (renderPosition(next.x) - stations[stations.length - 1].x) * .42) : extension;
+      const data = oreLensVolume(stations, radius * (body.category === 'ore' ? 1.65 : 1.85),
+        leftExtent, rightExtent, referenceElevation);
+      if (!data) continue;
+      const object = new THREE.Mesh(volumeGeometry(data), body.category === 'ore' ? oreMaterial : lowOreMaterial);
+      object.renderOrder = body.category === 'ore' ? 3 : 2;
+      const outline = new THREE.BufferGeometry();
+      outline.setAttribute('position', new THREE.Float32BufferAttribute(data.outline, 3));
+      const contour = new THREE.LineLoop(outline, body.category === 'ore' ? oreContour : lowOreContour);
+      contour.renderOrder = 4;
+      root.add(object, contour);
+      const category = body.category === 'ore' ? 'Верхняя категория по легенде' : 'Нижняя категория по легенде';
+      const intervals = stations.map(station => {
+        const well = oreWells.find(well => well.number === station.number)!;
+        return `№ ${station.number}: ${measure.format(well.mouthElevation - station.topElevation)}–${measure.format(well.mouthElevation - station.bottomElevation)} м`;
+      });
+      oreBodies.push({ object, contour, category: body.category, stations,
+        text: [stations.length > 1 ? 'Предполагаемое связное рудное тело' : 'Предполагаемая рудная линза', category,
+          ...intervals, 'Интервалы по таблице; продолжение, выклинивание и ширина условные'].join('\n') });
+    }
+  }
+
   function setModel(model: SceneModel, traces: readonly NonNullable<ReturnType<typeof projectTrace>>[],
                     metricLayout: MetricProfileLayout | null) {
     const previousWells = wells;
     const previousMetric = isMetric;
     isMetric = metricLayout !== null;
     clearCorrelations();
+    clearOreBodies();
+    oreWells = model.wells;
     root.clear();
     labels.replaceChildren();
     clearGrid();
@@ -208,6 +271,7 @@ export function createBoreholeRenderer(
     const widthSpan = metricLayout?.span ?? (maxX - minX) * spacing;
     extent = Math.max(18, widthSpan + spacing * 2, heightSpan);
     const renderX = metricLayout?.renderX ?? ((x: number) => (x - (minX + maxX) / 2) * spacing);
+    renderPosition = renderX;
 
     wells = model.wells.map(well => {
       const x = renderX(well.x);
@@ -221,9 +285,7 @@ export function createBoreholeRenderer(
       root.add(group);
       const layers = new THREE.Group();
       const water = new THREE.Group();
-      const ore = new THREE.Group();
-      const lowOre = new THREE.Group();
-      group.add(layers, water, ore, lowOre);
+      group.add(layers, water);
       const shaftHeight = mouth - low;
       const shaft = pipe(mouth + .04, shaftHeight > 0 ? low : mouth - .36, radius * .13, shaftMaterial);
       group.add(shaft);
@@ -250,16 +312,6 @@ export function createBoreholeRenderer(
         water.add(mesh);
       }
 
-      function addOre(interval: SceneInterval | null, parent: THREE.Group, material: THREE.Material, rotation: number) {
-        if (!interval) return;
-        const mesh = pipe(interval.topElevation - referenceElevation, interval.bottomElevation - referenceElevation,
-          radius * 1.07, material, stripe);
-        mesh.rotation.y = rotation;
-        parent.add(mesh);
-      }
-      addOre(well.ore, ore, oreMaterial, 0);
-      addOre(well.lowOre, lowOre, lowOreMaterial, .36);
-
       const label = document.createElement('button');
       label.type = 'button';
       label.className = 'borehole-scene__well-label';
@@ -268,22 +320,35 @@ export function createBoreholeRenderer(
       label.textContent = well.number;
       label.hidden = true;
       labels.append(label);
-      return { number: well.number, x, top: mouth, low, group, layers, water, ore, lowOre, picks, label };
+      return { number: well.number, x, top: mouth, low, group, layers, water, picks, label };
     });
 
-    correlations = model.correlations.filter(link => link.status !== 'rejected').map(link => {
+    correlations = model.correlations.filter(link => link.status !== 'rejected').flatMap(link => {
       const { leftWell, rightWell, left, right, status } = link;
       const x1 = renderX(leftWell.x);
       const x2 = renderX(rightWell.x);
-      const midpoint = (layer: SceneInterval) => (layer.topElevation + layer.bottomElevation) / 2 - referenceElevation;
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(x1, midpoint(left), 0), new THREE.Vector3(x2, midpoint(right), 0),
-      ]), dashedMaterial);
-      line.computeLineDistances();
-      root.add(line);
-      return { object: line, numbers: [leftWell.number, rightWell.number], link,
+      const data = layerVolume(left, right, x1, x2, radius * .78, referenceElevation);
+      if (!data) return [];
+      const geometry = volumeGeometry(data);
+      const leftColor = new THREE.Color(left.color), rightColor = new THREE.Color(right.color);
+      const colors = [];
+      for (let index = 0; index < data.positions.length; index += 3) {
+        const color = data.positions[index] === x1 ? leftColor : rightColor;
+        colors.push(color.r, color.g, color.b);
+      }
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      const flat = geometry.toNonIndexed();
+      flat.computeVertexNormals();
+      const body = new THREE.Mesh(flat, proposedVolume);
+      const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 20), dashedMaterial);
+      edge.computeLineDistances();
+      geometry.dispose();
+      root.add(body, edge);
+      const evidence = { numbers: [leftWell.number, rightWell.number], link,
         key: linkKey(layerRef(leftWell, left), layerRef(rightWell, right)),
-        text: `${status === 'confirmed' ? 'Подтверждённая связь' : 'Предполагаемая связь'}\n${leftWell.number}, слой ${left.index + 1} ↔ ${rightWell.number}, слой ${right.index + 1}` };
+        text: `${status === 'confirmed' ? 'Подтверждённый пласт' : 'Предполагаемый пласт'}\n${leftWell.number}, слой ${left.index + 1} ↔ ${rightWell.number}, слой ${right.index + 1}\n` +
+          'Границы интерполированы между скважинами; ширина условная' };
+      return [{ object: body, ...evidence }, { object: edge, ...evidence }];
     });
     for (const { trace, roof, base } of traces) {
       const path = (points: typeof roof) => points.map(point =>
@@ -346,13 +411,15 @@ export function createBoreholeRenderer(
         object.material = outlineHalo ? (active ? selectedBodyEdge : bodyEdge) :
           object instanceof THREE.Mesh ? (active ? selectedFill : traceFill) : (active ? selectedLine : traceLine);
       } else {
-        object.material = key === selectedLink ? (link?.status ? selectedLine : selectedDash) :
-          (link?.status ? confirmedMaterial : dashedMaterial);
+        const active = key === selectedLink;
+        object.material = object instanceof THREE.Mesh ? (active ? selectedVolume : link?.status ? confirmedVolume : proposedVolume) :
+          active ? (link?.status ? selectedLine : selectedDash) : (link?.status ? confirmedMaterial : dashedMaterial);
       }
     }
   }
 
   function applyVisibility() {
+    refreshOreBodies();
     for (const correlation of correlations) {
       correlation.object.visible = correlation.trace ? visibleGroups.has('traces') : visibleGroups.has('correlations') &&
         !!correlation.numbers?.every(number => visibleWellNumbers.has(number));
@@ -362,8 +429,6 @@ export function createBoreholeRenderer(
       well.group.visible = visibleWellNumbers.has(well.number);
       well.layers.visible = visibleGroups.has('layers');
       well.water.visible = visibleGroups.has('water');
-      well.ore.visible = visibleGroups.has('ore');
-      well.lowOre.visible = visibleGroups.has('lowOre');
     }
     clearHover();
     positionOutlines();
@@ -411,8 +476,8 @@ export function createBoreholeRenderer(
     const visible = wells.filter(well => well.group.visible);
     const framed = visible.length ? visible : wells;
     if (!framed.length) return;
-    const xMin = Math.min(...framed.map(well => well.x)) - radius * 1.6;
-    const xMax = Math.max(...framed.map(well => well.x)) + radius * 1.6;
+    const xMin = Math.min(...framed.map(well => well.x)) - radius * 4;
+    const xMax = Math.max(...framed.map(well => well.x)) + radius * 4;
     const yMin = Math.min(...framed.map(well => well.low)) - radius;
     const yMax = Math.max(...framed.map(well => well.top)) + Math.max(5, radius * 3);
     const direction = view === 'fit'
@@ -430,7 +495,7 @@ export function createBoreholeRenderer(
 
     let horizontal = 0;
     let vertical = 0;
-    for (const x of [xMin, xMax]) for (const y of [yMin, yMax]) for (const z of [-radius, radius]) {
+    for (const x of [xMin, xMax]) for (const y of [yMin, yMax]) for (const z of [-radius * 1.9, radius * 1.9]) {
       projected.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
       horizontal = Math.max(horizontal, Math.abs(projected.x));
       vertical = Math.max(vertical, Math.abs(projected.y));
@@ -504,6 +569,15 @@ export function createBoreholeRenderer(
     return candidates.find(pick => pick.mesh === hits[0]?.object);
   }
 
+  function oreAtPointer() {
+    const hits = raycaster.intersectObjects(oreBodies.map(item => item.object), false);
+    const hit = hits[0], body = oreBodies.find(item => item.object === hit?.object);
+    if (!body) return undefined;
+    const station = body.stations.reduce((nearest, current) =>
+      Math.abs(current.x - hit.point.x) < Math.abs(nearest.x - hit.point.x) ? current : nearest);
+    return { ...body, selection: { number: station.number } };
+  }
+
   function correlationAtPointer() {
     const visible = correlations.filter(item => item.object.visible);
     raycaster.params.Line!.threshold = .55;
@@ -533,9 +607,10 @@ export function createBoreholeRenderer(
     if (!hit) {
       clearHover();
       const correlation = correlationAtPointer();
-      canvas.classList.toggle('has-pick', !!correlation);
+      const interpretation = correlation?.trace ? correlation : oreAtPointer() ?? correlation;
+      canvas.classList.toggle('has-pick', !!interpretation);
       const bounds = host.getBoundingClientRect();
-      onHover(correlation ? { text: correlation.text, x: event.clientX - bounds.left, y: event.clientY - bounds.top } : null);
+      onHover(interpretation ? { text: interpretation.text, x: event.clientX - bounds.left, y: event.clientY - bounds.top } : null);
       return;
     }
     if (hovered !== hit) {
@@ -558,6 +633,8 @@ export function createBoreholeRenderer(
       onTraceSelect(correlation.trace);
       return;
     }
+    const ore = hit ? undefined : oreAtPointer();
+    if (ore) { onSelect(ore.selection); return; }
     if (correlation?.link) { onLinkSelect(correlation.link); return; }
     onSelect(hit?.selection ?? (selection ? { number: selection.number } : null));
   }
@@ -632,13 +709,14 @@ export function createBoreholeRenderer(
       labels.removeEventListener('click', selectWellLabel);
       clearGrid();
       clearCorrelations();
+      clearOreBodies();
       root.clear();
       for (const material of [...materials.values(), dashedMaterial, confirmedMaterial, selectedLine, selectedDash,
         traceLine, traceFill, selectedFill, bodyEdge, selectedBodyEdge, bodyHalo,
         proposalEdge, selectedProposalEdge, proposalFill, proposalLine,
-        shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial,
+        proposedVolume, confirmedVolume, selectedVolume, shaftMaterial, waterMaterial, oreMaterial, lowOreMaterial, oreContour, lowOreContour,
         outlineMaterial, hoverMaterial, hitMaterial, focusBracket.material]) material.dispose();
-      for (const geometry of [cylinders, ring, stripe, bracketGeometry]) geometry.dispose();
+      for (const geometry of [cylinders, ring, bracketGeometry]) geometry.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();

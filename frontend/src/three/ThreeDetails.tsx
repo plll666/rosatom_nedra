@@ -97,6 +97,7 @@ type LinkPanelProps = {
 export function LinkPanel({ links, linking, first, message, selected, start, cancel, decide, focus }: LinkPanelProps) {
   return <section className="three-selection link-panel" aria-label="Корреляция слоёв">
     <h3>Корреляция слоёв</h3>
+    <p>Пласты соединяют кровлю и подошву выбранных слоёв. Между скважинами границы интерполированы, ширина объёма условная.</p>
     {linking ? <>
       <p role="status">{first ? `Выбрано: № ${first.number}, слой ${first.index + 1}. Выберите слой другой скважины.` :
         'Выберите первый слой на модели или в таблице.'}</p>

@@ -101,6 +101,19 @@
 .borehole-scene__key li { display: flex; align-items: center; gap: 5px; }
 .borehole-scene__key i { width: 18px; border-top: 2px solid currentColor; }
 .borehole-scene__key i.proposed { border-top-style: dashed; }
+.borehole-scene__key i.stratum {
+  height: 9px;
+  border: 1px solid currentColor;
+  background: #b8a5856e;
+  box-shadow: 2px -2px 0 #b8a58540;
+}
+.borehole-scene__key i.stratum.proposed { border-style: dashed; }
+.borehole-scene__key i.ore-lens {
+  height: 9px;
+  border: 1px dashed #ad402c;
+  border-radius: 50%;
+  background: #c65a428c;
+}
 .borehole-scene__key i.traced {
   height: 7px;
   border: 1px solid currentColor;
