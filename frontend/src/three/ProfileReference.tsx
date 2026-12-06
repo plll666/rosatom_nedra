@@ -1,14 +1,16 @@
 import { useId } from 'react';
 import './profileReference.css';
 
+export type HorizontalScale = {
+  source: 'sample_manifest' | 'manual';
+  start_x_px: number;
+  end_x_px: number;
+  length_m: number;
+  m_per_px: number;
+};
+
 export type ProfileReferenceData = {
-  horizontal_scale: {
-    source: 'sample_manifest';
-    start_x_px: number;
-    end_x_px: number;
-    length_m: number;
-    m_per_px: number;
-  } | null;
+  horizontal_scale: HorizontalScale | null;
   origin_well: string | null;
   relief_status: 'missing';
   wells: readonly {
@@ -51,7 +53,8 @@ export function ProfileReference({ reference, selectedWellNumber, fallbackBottom
     </div>
     {selectedWellNumber && (well?.bottom_depth_m != null || fallbackBottom?.depth != null) &&
       <p>Глубина по риске забоя на листе. Абсолютная отметка рассчитана от устья из таблицы.</p>}
-    {scale ? <p>Масштаб вдоль профиля по линейке учебного листа (манифест).
+    {scale ? <p>{scale.source === 'manual' ? 'Горизонтальный масштаб задан вручную.' :
+      'Масштаб вдоль профиля по линейке учебного листа (манифест).'}
       {' '}{numberFormat.format(scale.length_m)} м на {numberFormat.format(scale.end_x_px - scale.start_x_px)} px
       {' '}({scaleFormat.format(scale.m_per_px)} м/px).
     </p> : <p>Нет подтверждённого горизонтального масштаба.</p>}

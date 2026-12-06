@@ -5,10 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from PIL import Image
 
 from backend.app import main, store
 from backend.app.evaluation.annotation import Annotation
+from backend.app.geometry import HorizontalScaleInput
 from backend.app.models import Borehole, ProjectInfo, TableData
 
 
@@ -18,6 +20,72 @@ class ProfileReferenceTest(unittest.TestCase):
         self.root = Path(temp)
         self.enterContext(patch.object(store, 'PROJECTS_DIR', self.root / 'projects'))
         self.enterContext(patch.object(store, 'UPLOAD_DIR', self.root / 'uploads'))
+        self.enterContext(patch.object(main, 'UPLOAD_DIR', self.root / 'uploads'))
+
+    def test_manual_scale_before_ocr_is_isolated_and_used_by_geometry(self):
+        project = ProjectInfo(id='abcdef123456', file_name='section.pdf', image_url='/api/uploads/test.png', page_count=2,
+                              table=TableData(boreholes=[Borehole(number='A', mouth_elevation=125),
+                                                         Borehole(number='B', mouth_elevation=130)]))
+        store.save_project(project)
+        Image.new('RGB', (100, 100)).save(store.upload_path('test.png'))
+        Image.new('RGB', (150, 100)).save(store.upload_path(f'{project.id}-page-2.png'))
+        self.assertIsNone(main.get_geometry(project.id, 2))
+        self.assertIsNone(main.get_horizontal_scale(project.id, 2))
+        scale = main.save_horizontal_scale(project.id, HorizontalScaleInput(start_x_px=140, end_x_px=20, length_m=60), 2)
+        self.assertEqual((scale.source, scale.start_x_px, scale.end_x_px, scale.m_per_px), ('manual', 20, 140, 0.5))
+        self.assertEqual(main.get_horizontal_scale(project.id, 2), scale)
+        self.assertIsNone(main.get_geometry(project.id, 2))
+        self.assertIsNone(main.get_horizontal_scale(project.id, 1))
+        other = project.model_copy(update={'id': '123456abcdef'})
+        store.save_project(other)
+        self.assertIsNone(main.get_horizontal_scale(other.id, 2))
+        first_scale = main.save_horizontal_scale(project.id, HorizontalScaleInput(start_x_px=0, end_x_px=80, length_m=50))
+
+        annotation = Annotation.model_validate({'page': 2, 'width': 150, 'height': 100, 'wells': [
+            {'number': 'A', 'mouth': {'x': 20, 'y': 10}, 'bottom': {'x': 20, 'y': 50, 'text': '10'}},
+            {'number': 'B', 'mouth': {'x': 60, 'y': 10}},
+        ]})
+        store.write_json(store.annotations_path(project, 2), annotation.model_dump_json())
+        reference = main.get_geometry(project.id, 2).profile_reference
+        self.assertEqual(reference.horizontal_scale, scale)
+        self.assertEqual(reference.origin_well, 'A')
+        self.assertEqual([well.distance_m for well in reference.wells], [0, 20])
+
+        main.delete_horizontal_scale(project.id, 2)
+        main.delete_horizontal_scale(project.id, 2)
+        self.assertIsNone(main.get_horizontal_scale(project.id, 2))
+        reference = main.get_geometry(project.id, 2).profile_reference
+        self.assertIsNone(reference.horizontal_scale)
+        self.assertIsNone(reference.origin_well)
+        self.assertEqual([well.distance_m for well in reference.wells], [None, None])
+        self.assertEqual(main.get_horizontal_scale(project.id, 1), first_scale)
+
+    def test_rejects_invalid_manual_scale_and_keeps_saved_value(self):
+        project = ProjectInfo(id='abcdef123456', file_name='section.png', image_url='/api/uploads/test.png')
+        store.save_project(project)
+        Image.new('RGB', (100, 100)).save(store.upload_path('test.png'))
+        payload = dict(start_x_px=0, end_x_px=99, length_m=40)
+        saved = main.save_horizontal_scale(project.id, HorizontalScaleInput(**payload))
+        for update in ({'end_x_px': 0}, {'end_x_px': 100}, {'start_x_px': -0.5}, {'length_m': 0},
+                       {'length_m': -1}, {'end_x_px': float('nan')}, {'length_m': float('inf')},
+                       {'end_x_px': 0.01, 'length_m': 1e308}):
+            with self.subTest(update=update), self.assertRaises(HTTPException) as error:
+                main.save_horizontal_scale(project.id, HorizontalScaleInput(**(payload | update)))
+            self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(main.get_horizontal_scale(project.id), saved)
+
+        with self.assertRaises(HTTPException) as error:
+            main.save_horizontal_scale(project.id, HorizontalScaleInput(**payload), 2)
+        self.assertEqual(error.exception.status_code, 404)
+        demo = main.open_sample()
+        for action in (main.get_horizontal_scale, main.delete_horizontal_scale):
+            with self.assertRaises(HTTPException) as error:
+                action(demo.id, 1)
+            self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            main.save_horizontal_scale(demo.id, HorizontalScaleInput(**payload), 1)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(main.get_geometry(demo.id).profile_reference.horizontal_scale.source, 'sample_manifest')
 
     def test_demo_ruler_and_vertical_measurements(self):
         project = main.open_sample()

@@ -7,7 +7,7 @@ export type OverlayLink = { id: string; start: Point; end: Point; confirmed: boo
 type Vertex = { line: 'roof' | 'base'; index: number };
 
 type Props = { src: string; page: number; projectId: string; zoom: number; failed: () => void; onSaved: () => void;
-  geometry: Geometry | null; selected?: string; onHover: (number?: string) => void; scaleControls: ReactNode;
+  geometry: Geometry | null; selected?: string; onHover: (number?: string) => void; scaleControls: ReactNode; showCoordinates?: boolean;
   highlighted?: FocusTarget & { tick: number }; placement?: LayerPlacement; stopPlacement: () => void;
   traces: readonly SectionTrace[]; traceMode?: TraceMode; traceEdit?: SectionTrace; activeTrace?: string;
   overlayLinks: readonly OverlayLink[]; overlayOpacity: number; activeLink?: string;
@@ -16,7 +16,7 @@ type Props = { src: string; page: number; projectId: string; zoom: number; faile
   onTraceSave: (trace: SectionTrace) => void; stopTrace: () => void };
 
 export function SectionImage({ src, page, projectId, zoom, failed, onSaved, geometry, selected,
-  onHover, highlighted, placement, stopPlacement, scaleControls, traces, traceMode, traceEdit, activeTrace,
+  onHover, highlighted, placement, stopPlacement, scaleControls, showCoordinates, traces, traceMode, traceEdit, activeTrace,
   overlayLinks, overlayOpacity, activeLink, onTraceSelect, onLinkSelect, onLayerSelect, onTraceSave, stopTrace }: Props) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [layerPoint, setLayerPoint] = useState<Point>();
@@ -34,6 +34,7 @@ export function SectionImage({ src, page, projectId, zoom, failed, onSaved, geom
   const [observations, setObservations] = useState<WellObservation[]>(traceEdit?.observations ?? []);
   const viewer = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
+  const coordinate = useRef<HTMLSpanElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | undefined>(undefined);
   const moving = useRef<Vertex | undefined>(undefined);
 
@@ -84,6 +85,11 @@ export function SectionImage({ src, page, projectId, zoom, failed, onSaved, geom
       pointOnWell, distance: Math.hypot(pointOnWell.x - point.x, pointOnWell.y - point.y),
     })).sort((a, b) => a.distance - b.distance);
     return candidates[0]?.distance <= radius ? candidates[0].pointOnWell : point;
+  }
+
+  function showPointerX(event: PointerEvent<HTMLDivElement>) {
+    if (!coordinate.current || drag.current) return;
+    coordinate.current.textContent = String(imagePoint(event).x);
   }
 
   function allowedPoint(point: Point) {
@@ -173,7 +179,11 @@ export function SectionImage({ src, page, projectId, zoom, failed, onSaved, geom
   }
 
   return <>
-    <div className="drawing-tools">{scaleControls}</div>
+    <div className="drawing-tools">{scaleControls}
+      {showCoordinates && size.width > 0 && !traceMode && !placement && <span className="drawing-coordinate">
+        X указателя <span ref={coordinate}>—</span> px
+      </span>}
+    </div>
     {traceMode && <div className="layer-placement-tools">
       <strong>{traceEdit ? `Редактирование · ${traceEdit.name}` : traceMode === 'contact' ? 'Граница пласта' : drawingBase ? 'Подошва' : 'Кровля'}</strong>
       <span>{traceEdit ? 'Перетащите вершину или выберите её и щёлкните в новом месте. Крайние вершины линзы общие.' : traceMode === 'lens'
@@ -227,7 +237,8 @@ export function SectionImage({ src, page, projectId, zoom, failed, onSaved, geom
     </div> : status && <div className="layer-placement-tools" role="status">{status}</div>}
     <div className={`viewer${zoom > 1 && !placement ? ' pannable' : ''}`} ref={viewer} tabIndex={0} aria-label="Просмотр чертежа"
       onPointerDown={startPan} onPointerMove={pan} onLostPointerCapture={event => { drag.current = undefined; event.currentTarget.classList.remove('panning'); }}>
-      <div className={`image-stage${placement || traceMode ? ' annotating' : ''}`} style={{ width: `${zoom * 100}%` }}>
+      <div className={`image-stage${placement || traceMode ? ' annotating' : ''}`} style={{ width: `${zoom * 100}%` }}
+        onPointerMove={showCoordinates ? showPointerX : undefined}>
         <img ref={image} src={src} alt="Исходный геологический разрез" draggable={false} onError={failed} onClick={place}
           onLoad={event => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
         {!!size.width && layerPoint && <svg aria-hidden="true" viewBox={`0 0 ${size.width} ${size.height}`}>

@@ -57,11 +57,14 @@ class WellGeometry(BaseModel):
     layers: list[LayerPosition]
 
 
-class HorizontalScale(BaseModel):
-    source: Literal['sample_manifest'] = 'sample_manifest'
-    start_x_px: float
-    end_x_px: float
-    length_m: float
+class HorizontalScaleInput(BaseModel):
+    start_x_px: float = Field(strict=True)
+    end_x_px: float = Field(strict=True)
+    length_m: float = Field(strict=True)
+
+
+class HorizontalScale(HorizontalScaleInput):
+    source: Literal['sample_manifest', 'manual'] = 'sample_manifest'
     m_per_px: float
 
 

@@ -38,7 +38,8 @@ from .evaluation.annotation import AnnotatedWell, Annotation, TableLayerPoint
 from .evaluation.geometry import SheetDatum, check_geometry, summarize_geometry
 from .evaluation.metrics import evaluate, lithology_rankings
 from .geometry import (
-    HorizontalScale, LithologySuggestion, PageGeometry, annotation_from_ocr, build_profile_reference, calibrate,
+    HorizontalScale, HorizontalScaleInput, LithologySuggestion, PageGeometry, annotation_from_ocr, build_profile_reference,
+    calibrate,
 )
 from .export_xlsx import export_to_bytes, read_workbook
 from .models import Borehole, LogEntry, OreLegend, ProcessResult, ProjectInfo, TableData
@@ -265,6 +266,49 @@ def sample_horizontal_scale(project: ProjectInfo, page: int, annotation: Annotat
         return None
 
 
+def manual_scale_project(project_id: str, page: int) -> ProjectInfo:
+    project = get_project(project_id)
+    if not 1 <= page <= project.page_count:
+        raise HTTPException(404, 'Страница не найдена')
+    if project.demo:
+        raise HTTPException(409, 'Масштаб учебного листа берётся из манифеста')
+    return project
+
+
+@app.get('/api/projects/{project_id}/horizontal-scale', response_model=HorizontalScale | None)
+def get_horizontal_scale(project_id: str, page: int = 1) -> HorizontalScale | None:
+    return store.load_horizontal_scale(manual_scale_project(project_id, page), page)
+
+
+@app.put('/api/projects/{project_id}/horizontal-scale', response_model=HorizontalScale)
+def save_horizontal_scale(project_id: str, payload: HorizontalScaleInput, page: int = 1) -> HorizontalScale:
+    project = manual_scale_project(project_id, page)
+    x1, x2, length = payload.start_x_px, payload.end_x_px, payload.length_m
+    if not all(map(math.isfinite, (x1, x2))) or x1 == x2:
+        raise HTTPException(422, 'Укажите две разные координаты X в пикселях листа')
+    if not math.isfinite(length) or length <= 0:
+        raise HTTPException(422, 'Укажите положительную длину отрезка в метрах')
+    start, end = sorted((x1, x2))
+    try:
+        with Image.open(page_image(project, page)) as image:
+            width = image.width
+    except OSError as error:
+        raise HTTPException(409, 'Не удалось прочитать изображение листа') from error
+    if not 0 <= start < end < width:
+        raise HTTPException(422, f'Координаты X должны быть от 0 до ширины листа ({width} px), правая граница исключена')
+    scale = length / (end - start)
+    if not (math.isfinite(scale * width) and scale > 0):
+        raise HTTPException(422, 'Не удалось вычислить масштаб по этим значениям')
+    result = HorizontalScale(source='manual', start_x_px=start, end_x_px=end, length_m=length, m_per_px=scale)
+    store.write_json(store.horizontal_scale_path(project, page), result.model_dump_json(indent=2))
+    return result
+
+
+@app.delete('/api/projects/{project_id}/horizontal-scale')
+def delete_horizontal_scale(project_id: str, page: int = 1) -> None:
+    store.horizontal_scale_path(manual_scale_project(project_id, page), page).unlink(missing_ok=True)
+
+
 @app.get('/api/projects/{project_id}/geometry', response_model=PageGeometry | None)
 def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
     project = get_project(project_id)
@@ -274,9 +318,13 @@ def get_geometry(project_id: str, page: int = 1) -> PageGeometry | None:
     if annotation is None:
         return None
     geometry = calibrate(annotation, project.table)
-    geometry.profile_reference = build_profile_reference(
-        annotation, project.table, geometry, sample_horizontal_scale(project, page, annotation),
-    )
+    if project.demo:
+        scale = sample_horizontal_scale(project, page, annotation)
+    else:
+        scale = store.load_horizontal_scale(project, page)
+        if scale and (scale.end_x_px >= annotation.width or not math.isfinite(scale.m_per_px * annotation.width)):
+            scale = None
+    geometry.profile_reference = build_profile_reference(annotation, project.table, geometry, scale)
     if not project.demo and not store.annotations_path(project, page).is_file():
         geometry.source = 'ocr'
     path = store.annotations_path(project, page).with_name(f'geometry-{page}.json')
