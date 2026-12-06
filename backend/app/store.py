@@ -9,6 +9,7 @@ from pathlib import Path
 from .config import PROJECTS_DIR, UPLOAD_DIR
 from .models import Borehole, Drawing, ProjectInfo, ProjectState, TableData
 from .evaluation.annotation import Annotation
+from .geometry import HorizontalScale
 
 
 def _ensure_dirs() -> None:
@@ -48,6 +49,17 @@ def annotations_path(project: ProjectInfo, page: int) -> Path:
 def load_annotation(project: ProjectInfo, page: int) -> Annotation | None:
     path = annotations_path(project, page)
     return Annotation.model_validate_json(path.read_text(encoding='utf-8')) if path.exists() else None
+
+
+def horizontal_scale_path(project: ProjectInfo, page: int) -> Path:
+    return PROJECTS_DIR / project.id / f'horizontal-scale-{page}.json'
+
+
+def load_horizontal_scale(project: ProjectInfo, page: int) -> HorizontalScale | None:
+    try:
+        return HorizontalScale.model_validate_json(horizontal_scale_path(project, page).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
 
 
 def save_project_with_layer_remap(project: ProjectInfo, previous: Borehole, well: Borehole,

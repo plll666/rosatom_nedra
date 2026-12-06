@@ -1,11 +1,13 @@
 """Persist completed automatic wells separately from the editable project table."""
+import math
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from . import store
-from .geometry import PageGeometry, annotation_from_ocr, calibrate
+from .evaluation.annotation import Annotation
+from .geometry import LithologySuggestion, PageGeometry, annotation_from_ocr, build_profile_reference, calibrate
 from .models import ProjectInfo, TableData
 
 
@@ -44,6 +46,11 @@ def append_preview(project: ProjectInfo, page: int, job_id: str, evidence: dict)
     geometry = calibrate(annotation, incoming) if annotation is not None else None
     if geometry is not None:
         geometry.source = 'ocr'
+        for row in incoming.boreholes:
+            geometry.lithology_suggestions[row.number] = [
+                LithologySuggestion(index=index, names=[], automatically_filled=True)
+                for index, layer in enumerate(row.layers) if layer.description.strip()
+            ]
     preview = load_preview(project, page)
     if preview is None or preview.id != job_id:
         preview = ExtractionPreview(id=job_id, page=page, width=evidence['width'], height=evidence['height'],
@@ -62,6 +69,13 @@ def append_preview(project: ProjectInfo, page: int, job_id: str, evidence: dict)
                 preview.geometry.wells.extend(geometry.wells)
                 preview.geometry.manual_layers.update(geometry.manual_layers)
                 preview.geometry.lithology_suggestions.update(geometry.lithology_suggestions)
+    if preview.geometry is not None:
+        scale = store.load_horizontal_scale(project, page)
+        if scale and (scale.end_x_px >= preview.width or not math.isfinite(scale.m_per_px * preview.width)):
+            scale = None
+        observed = Annotation.model_validate(dict(page=page, width=preview.width, height=preview.height,
+            wells=[dict(number=well.number, mouth=well.mouth.model_dump()) for well in preview.geometry.wells]))
+        preview.geometry.profile_reference = build_profile_reference(observed, preview.table, preview.geometry, scale)
     store.write_json(preview_path(project, page), preview.model_dump_json(indent=2))
     return preview
 

@@ -14,6 +14,7 @@ from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
 from .anchors import Label, detect_anchors, horizontal_runs, water_depth_fits
+from .auto_contours import detect_auto_traces
 from .evaluation.annotation import Anchor
 from .layers import RockTemplates, horizontal_grid_rows, suggest_layers
 from .models import Borehole, Layer, TableData
@@ -227,6 +228,14 @@ if __name__ == "__main__":
             if label_source != full_page_source:
                 evidence.append(source)
         anchors = [well.model_dump() for well in geometry]
+        auto_trace_started = perf_counter()
+        try:
+            auto_traces = [trace.model_dump() for trace in
+                           detect_auto_traces(image, geometry, [label['bbox'] for label in evidence])]
+        except cv2.error as error:
+            print(f'Contour detection failed: {error}', file=sys.stderr)
+            auto_traces = None
+        auto_trace_seconds = round(perf_counter() - auto_trace_started, 4)
         layer_proposals = {}
         layer_error = False
         publish = WellPublisher()
@@ -282,6 +291,7 @@ if __name__ == "__main__":
         print(json.dumps({'table': data.model_dump(), 'width': width, 'height': height, 'labels': evidence,
                           'well_labels': well_labels, 'anchors': anchors, 'layer_proposals': layer_proposals,
                           'layer_error': layer_error,
+                          'auto_traces': auto_traces, 'auto_trace_seconds': auto_trace_seconds,
                           'ore_legend': ore_legend, 'ore_proposals': ore_proposals}))
     else:
         print(data.model_dump_json())

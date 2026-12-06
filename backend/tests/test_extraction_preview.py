@@ -135,6 +135,8 @@ def test_wells_arrive_individually_before_final_ore_and_table(client, worker):
         assert [row['number'] for row in preview['table']['boreholes']] == ['48', '49'][:index + 1]
         assert [well['number'] for well in preview['geometry']['wells']] == ['48', '49'][:index + 1]
         assert preview['geometry']['manual_layers']['48'][0]['y'] == 130
+        assert preview['geometry']['source'] == 'ocr'
+        assert preview['geometry']['lithology_suggestions']['48'] == [dict(index=0, names=[], automatically_filled=True)]
         assert preview['table']['boreholes'][0]['uranium_001'] == dict(top=None, bottom=None)
         assert client.get(endpoint).json()['table']['boreholes'] == []
         # A re-opened client can recover the job without knowing its ID.
@@ -147,6 +149,28 @@ def test_wells_arrive_individually_before_final_ore_and_table(client, worker):
     assert final[0]['uranium_001'] == dict(top=2, bottom=4)
     assert client.get(endpoint + '/extraction-preview').json() is None
     assert client.get(endpoint + '/active-extraction').json() is None
+
+
+def test_preview_and_final_geometry_keep_automatic_lithology_and_manual_scale(client, worker):
+    first = evidence()
+    first['layer_proposals'] = {'48': [dict(top_elevation=100, elevation=90, description='Базальты',
+                                          lithology_candidates=[])]}
+    controlled = worker([first, evidence('49', 150)])
+    endpoint = upload(client)
+    response = client.put(endpoint + '/horizontal-scale', json=dict(start_x_px=40, end_x_px=150, length_m=55))
+    assert response.status_code == 200
+    job = start(client, endpoint)
+    for index in range(2):
+        assert controlled.ready[index].wait(3)
+        reference = client.get(endpoint + '/extraction-preview').json()['geometry']['profile_reference']
+        assert reference['horizontal_scale']['source'] == 'manual'
+        assert reference['origin_well'] == '48'
+        assert [well['distance_m'] for well in reference['wells']] == [0, 55][:index + 1]
+        controlled.release[index].set()
+    assert terminal(client, endpoint, job)['state'] == 'done'
+    geometry = client.get(endpoint + '/geometry').json()
+    assert geometry['profile_reference']['horizontal_scale']['m_per_px'] == 0.5
+    assert geometry['lithology_suggestions']['48'] == [dict(index=0, names=[], automatically_filled=True)]
 
 
 @pytest.mark.parametrize('failure', [False, True], ids=['cancelled', 'failed'])

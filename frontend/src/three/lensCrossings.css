@@ -1,0 +1,43 @@
+.lens-crossings {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.lens-crossings h4 {
+  margin: 0;
+  color: var(--navy);
+  font-size: .83rem;
+  font-weight: 600;
+}
+
+.lens-crossings ul {
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: .77rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.lens-crossings li {
+  display: grid;
+  gap: 3px;
+  padding: 6px 0;
+}
+
+.lens-crossings li + li {
+  border-top: 1px solid var(--line);
+}
+
+.lens-crossings li > strong {
+  color: var(--navy);
+}
+
+.lens-crossing-observation {
+  color: var(--muted);
+}
+
+.lens-crossings button {
+  justify-self: start;
+  margin-top: 2px;
+}

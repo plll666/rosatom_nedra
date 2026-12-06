@@ -1,0 +1,21 @@
+.profile-reference h4 {
+  margin: 8px 0 4px;
+  color: var(--navy);
+  font-size: .83rem;
+}
+
+.profile-reference.three-selection h4 { margin-top: 0; }
+
+.profile-reference details {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.profile-reference summary {
+  width: fit-content;
+  color: var(--navy);
+  font-size: .79rem;
+  font-weight: 600;
+  cursor: pointer;
+}
